@@ -9,6 +9,7 @@ frontend/.env
 *.zip
 mysql-data/
 *.lnk
+venv/
 backend/venv/
 __pycache__/
 *.pyc
@@ -25,12 +26,10 @@ build/
 .coverage
 htmlcov/
 data/
-
-.env
-.env
-s c r a t c h /  
- 
-.env
-data/
+./data/*.db
+data/*.db
+*.db-wal
+*.db-shm
+*.db-journal
 uploads/
-*.db
+scratch/

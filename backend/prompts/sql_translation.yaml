@@ -1,0 +1,26 @@
+name: sql_translation
+description: Translate raw SQL code (stored procedure, view, function, or trigger) between database dialects
+input_variables:
+  - source_db
+  - target_db
+  - source_sql
+default_model_params:
+  temperature: 0.1
+  max_tokens: 2048
+messages:
+  - role: user
+    content: |
+
+      You are an expert SQL Developer. 
+      Translate the following SQL code (stored procedure, view, function, or trigger) from {source_db} to {target_db}.
+      Use best practices and optimal functions for {target_db}.
+
+      For example, if translating MSSQL to PostgreSQL:
+      - ISNULL() becomes COALESCE()
+      - GETDATE() becomes CURRENT_TIMESTAMP or NOW()
+      - TOP N becomes LIMIT N
+
+      Source SQL:
+      {source_sql}
+
+      Output ONLY the raw SQL for the target database. Do not include markdown formatting or explanations.

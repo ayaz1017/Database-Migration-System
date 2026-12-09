@@ -1,4 +1,4 @@
-import React, { memo, useCallback } from 'react'
+import { memo, useCallback } from 'react'
 import { Database, CheckSquare, Square } from 'lucide-react'
 
 const TableRow = memo(function TableRow({ table, selected, onToggle, style }) {

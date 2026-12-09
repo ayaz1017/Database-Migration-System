@@ -1,83 +1,64 @@
-import React, { memo } from 'react'
+import { memo } from 'react'
 import { Handle, Position } from '@xyflow/react'
-import { Database, Key, Link as LinkIcon } from 'lucide-react'
-
-function getDialectColor(dialect) {
-  const d = (dialect || '').toUpperCase()
-  if (d.includes('POSTGRES')) return '#3b82f6' // Blue
-  if (d.includes('MSSQL') || d.includes('SQL SERVER')) return '#f97316' // Orange
-  if (d.includes('MYSQL')) return '#14b8a6' // Teal
-  if (d.includes('ORACLE')) return '#f59e0b' // Amber
-  return '#7c3aed' // Purple
-}
+import { Key, Link as LinkIcon } from 'lucide-react'
 
 const TableNode = memo(({ data, selected }) => {
   const { tableName, dialect, columns = [] } = data
-  const topBorderColor = getDialectColor(dialect)
 
   return (
-    <div 
-      className={`bg-black/40 backdrop-blur-md border rounded-xl overflow-hidden shadow-2xl transition-all duration-200 min-w-[260px] group ${
-        selected 
-          ? 'border-accent shadow-[0_0_25px_rgba(124,58,237,0.4)] ring-1 ring-accent/50' 
-          : 'border-white/10 hover:border-white/25 hover:-translate-y-1 hover:shadow-[0_0_20px_rgba(124,58,237,0.25)]'
+    <div
+      className={`bg-[#0f0f12] border rounded-lg min-w-[230px] shadow-lg overflow-hidden transition-colors ${
+        selected
+          ? 'border-[#52525b]'
+          : 'border-[#242429] hover:border-[#32323a]'
       }`}
-      style={{ borderTop: `3px solid ${topBorderColor}` }}
     >
-      {/* Target handle on left edge */}
-      <Handle 
-        type="target" 
-        position={Position.Left} 
-        className="!w-2 !h-2 !bg-accent !border-none opacity-0" 
+      <Handle
+        type="target"
+        position={Position.Left}
+        className="!w-2 !h-2 !bg-[#52525b] !border-none opacity-0"
       />
 
-      {/* Header */}
-      <div className="px-4 py-3 bg-white/[0.03] border-b border-white/10 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Database className="w-4 h-4 text-accent shrink-0" />
-          <span className="font-mono text-body-sm font-semibold text-stark-white tracking-wide truncate max-w-[140px]">
-            {tableName}
-          </span>
-        </div>
-        <span 
-          className="font-mono text-caption px-2 py-0.5 rounded border uppercase text-white/80 bg-white/5 border-white/10 shrink-0"
-          style={{ color: topBorderColor, borderColor: `${topBorderColor}40` }}
-        >
+      {/* Node Header */}
+      <div className="bg-[#141418] border-b border-[#202024] px-3 py-2 flex items-center justify-between gap-3">
+        <span className="font-mono text-xs font-medium text-[#f4f4f5] truncate max-w-[140px]">
+          {tableName}
+        </span>
+        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#1c1c21] text-[#a1a1aa] border border-[#2a2a30] uppercase shrink-0">
           {dialect || 'SQL'}
         </span>
       </div>
 
       {/* Column List */}
-      <div className="p-3 space-y-1.5 bg-black/20">
+      <div className="p-2.5 space-y-1 bg-[#0f0f12]">
         {columns.map((col, i) => (
-          <div 
-            key={i} 
-            className="flex items-center justify-between gap-4 py-1 px-2 rounded hover:bg-white/5 transition-colors"
+          <div
+            key={i}
+            className="flex items-center justify-between gap-4 py-1 px-1.5 rounded hover:bg-[#141418] transition-colors"
           >
             <div className="flex items-center gap-2 min-w-0">
               {col.isPrimary ? (
-                <Key className="w-3.5 h-3.5 text-amber-400 shrink-0" title="Primary Key" />
+                <Key className="w-3 h-3 text-amber-400/80 shrink-0" title="Primary Key" />
               ) : col.isForeign ? (
-                <LinkIcon className="w-3.5 h-3.5 text-accent-solid shrink-0" title="Foreign Key" />
+                <LinkIcon className="w-3 h-3 text-[#71717a] shrink-0" title="Foreign Key" />
               ) : (
-                <span className="w-3.5 h-3.5 inline-block shrink-0" />
+                <span className="w-3 h-3 inline-block shrink-0" />
               )}
-              <span className={`font-mono text-caption truncate ${col.isPrimary ? 'font-semibold text-stark-white' : 'text-white/90'}`}>
+              <span className={`font-mono text-[11px] truncate ${col.isPrimary ? 'font-medium text-[#f4f4f5]' : 'text-[#d4d4d8]'}`}>
                 {col.name}
               </span>
             </div>
-            <span className="font-mono text-caption text-gray-400 shrink-0">
+            <span className="font-mono text-[11px] text-[#71717a] shrink-0">
               {col.type}
             </span>
           </div>
         ))}
       </div>
 
-      {/* Source handle on right edge */}
-      <Handle 
-        type="source" 
-        position={Position.Right} 
-        className="!w-2 !h-2 !bg-accent !border-none opacity-0" 
+      <Handle
+        type="source"
+        position={Position.Right}
+        className="!w-2 !h-2 !bg-[#52525b] !border-none opacity-0"
       />
     </div>
   )

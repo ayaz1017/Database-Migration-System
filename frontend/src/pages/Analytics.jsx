@@ -1,6 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
-import { motion } from 'framer-motion'
-import KPICard from '../components/Analytics/KPICard'
+import { useState, useEffect, useMemo } from 'react'
 import ThroughputChart from '../components/Analytics/ThroughputChart'
 import DialectDistribution from '../components/Analytics/DialectDistribution'
 import FailureRCACards from '../components/Analytics/FailureRCACards'
@@ -35,14 +33,14 @@ export default function Analytics() {
     if (!history.length) {
       return {
         kpiData: {
-          successRate: { value: 0, trend: 0, type: 'percentage', data: [] },
-          totalRows: { value: 0, trend: 0, type: 'number', data: [] },
-          dataMigrated: { value: 0, trend: 0, type: 'data', data: [] },
-          avgThroughput: { value: 0, trend: 0, type: 'throughput', data: [] }
+          successRate: { value: 0 },
+          totalRows: { value: 0 },
+          dataMigrated: { value: 0 },
+          avgThroughput: { value: 0 },
         },
         throughputData: [],
         dialectData: [],
-        failureData: []
+        failureData: [],
       }
     }
 
@@ -54,26 +52,25 @@ export default function Analytics() {
     const dMap = {}
     const fData = []
 
-    // Sort history chronologically for timeline charts
     const sortedHistory = [...history].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
 
-    sortedHistory.forEach((job, idx) => {
+    sortedHistory.forEach((job) => {
       const isSuccess = job.status === 'SUCCESS' || (job.status && job.status.startsWith('COMPLETED'))
       if (isSuccess) successCount++
-      
+
       const rows = job.rows_migrated || 0
       totalRows += rows
-      
+
       const durationStr = job.duration || '0s'
       const durationSeconds = parseFloat(durationStr.replace('s', '')) || 1
       totalDurationSeconds += durationSeconds
 
-      const throughput = (rows * 0.0005) / durationSeconds // Mock MB/s calculation based on rows
-      
+      const throughput = (rows * 0.0005) / durationSeconds
+
       tData.push({
         timestamp: new Date(job.timestamp).getTime(),
         throughput: Math.floor(throughput),
-        rows: Math.floor(rows / durationSeconds)
+        rows: Math.floor(rows / durationSeconds),
       })
 
       const mapping = `${job.source_db || 'Unknown'} -> ${job.target_db || 'Unknown'}`
@@ -87,89 +84,110 @@ export default function Analytics() {
           errorType: 'Migration Failure',
           time: new Date(job.timestamp).toLocaleTimeString(),
           message: `Job ${job.id} failed during execution.`,
-          querySnippet: `Source: ${job.source_db} | Target: ${job.target_db} | Tables: ${job.tables_migrated}`
+          querySnippet: `Source: ${job.source_db} | Target: ${job.target_db} | Tables: ${job.tables_migrated}`,
         })
       }
     })
 
     const successRate = history.length > 0 ? (successCount / history.length) * 100 : 0
-    const totalDataTB = (totalRows * 0.005) / 1000 // Mock 5GB per million rows
-    const avgThroughput = totalDurationSeconds > 0 ? ((totalRows * 0.0005) / totalDurationSeconds) : 0
+    const totalDataTB = (totalRows * 0.005) / 1000
+    const avgThroughput = totalDurationSeconds > 0 ? (totalRows * 0.0005) / totalDurationSeconds : 0
 
-    // Build final KPI object
     const finalKpi = {
-      successRate: { value: successRate, trend: 1.2, type: 'percentage', data: tData.map(d => ({val: (d.rows > 0 ? 100 : 0)})) },
-      totalRows: { value: totalRows, trend: 5.4, type: 'number', data: tData.map(d => ({val: d.rows})) },
-      dataMigrated: { value: totalDataTB, trend: 2.1, type: 'data', data: tData.map(d => ({val: d.throughput})) },
-      avgThroughput: { value: Math.floor(avgThroughput), trend: 8.5, type: 'throughput', data: tData.map(d => ({val: d.throughput})) },
+      successRate: { value: successRate },
+      totalRows: { value: totalRows },
+      dataMigrated: { value: totalDataTB },
+      avgThroughput: { value: Math.floor(avgThroughput) },
     }
 
-    const finalDialect = Object.keys(dMap).map(name => ({
-      name,
-      value: dMap[name].count,
-      failureRate: Math.round((dMap[name].failures / dMap[name].count) * 100)
-    })).sort((a,b) => b.value - a.value).slice(0, 5) // top 5
+    const finalDialect = Object.keys(dMap)
+      .map((name) => ({
+        name,
+        value: dMap[name].count,
+        failureRate: Math.round((dMap[name].failures / dMap[name].count) * 100),
+      }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 5)
 
     return { kpiData: finalKpi, throughputData: tData, dialectData: finalDialect, failureData: fData.slice(0, 10) }
-
   }, [history])
 
   if (isLoading) {
     return (
-      <div className="h-full flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-accent" />
+      <div className="h-full flex items-center justify-center bg-[#09090b]">
+        <Loader2 className="w-6 h-6 animate-spin text-[#a1a1aa]" />
       </div>
     )
   }
 
+  const formattedSuccessRate =
+    kpiData.successRate.value === 0
+      ? '0%'
+      : `${kpiData.successRate.value.toFixed(1).replace(/\.0$/, '')}%`
+
   return (
-    <div className="p-8 max-w-[1600px] mx-auto w-full flex flex-col space-y-6 min-h-full">
+    <div className="max-w-6xl mx-auto px-6 py-8 w-full flex flex-col gap-6 min-h-full selection:bg-zinc-800 selection:text-white">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 shrink-0">
-        <div>
-          <motion.h1 
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            className="font-sans text-h1 font-bold text-text-primary tracking-tight"
-          >
-            Global Analytics
-          </motion.h1>
-          <motion.p 
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: 0.1 }}
-            className="font-sans text-body text-text-secondary mt-2"
-          >
-            Enterprise fleet monitoring based on {history.length} historical migrations.
-          </motion.p>
+      <div>
+        <h1 className="font-sans text-2xl font-semibold tracking-[-0.02em] text-[#f4f4f5]">
+          Global Analytics
+        </h1>
+        <p className="font-sans text-sm text-[#a1a1aa] mt-1">
+          Fleet monitoring across {history.length} historical migrations.
+        </p>
+      </div>
+
+      {/* Unified 4-Column Metric Bar */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#1c1c20] border border-[#202024] rounded-lg bg-[#0c0c0e] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]">
+        <div className="p-5">
+          <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717a]">
+            Migration Success Rate
+          </div>
+          <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-[#f4f4f5]">
+            {formattedSuccessRate}
+          </div>
+        </div>
+
+        <div className="p-5">
+          <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717a]">
+            Total Rows Migrated
+          </div>
+          <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-[#f4f4f5]">
+            {kpiData.totalRows.value.toLocaleString()}
+          </div>
+        </div>
+
+        <div className="p-5">
+          <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717a]">
+            Total Data Volume
+          </div>
+          <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-[#f4f4f5]">
+            {kpiData.dataMigrated.value.toFixed(2)} TB
+          </div>
+        </div>
+
+        <div className="p-5">
+          <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717a]">
+            Average Throughput
+          </div>
+          <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-[#f4f4f5]">
+            {kpiData.avgThroughput.value} MB/s
+          </div>
         </div>
       </div>
 
-      {/* KPIs */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 shrink-0">
-        <KPICard title="Migration Success Rate" value={kpiData.successRate.value} trend={kpiData.successRate.trend} type={kpiData.successRate.type} sparklineData={kpiData.successRate.data} color="#10b981" />
-        <KPICard title="Total Rows Migrated" value={kpiData.totalRows.value} trend={kpiData.totalRows.trend} type={kpiData.totalRows.type} sparklineData={kpiData.totalRows.data} color="#3b82f6" />
-        <KPICard title="Total Data Volume" value={kpiData.dataMigrated.value} trend={kpiData.dataMigrated.trend} type={kpiData.dataMigrated.type} sparklineData={kpiData.dataMigrated.data} color="#f59e0b" />
-        <KPICard title="Average Throughput" value={kpiData.avgThroughput.value} trend={kpiData.avgThroughput.trend} type={kpiData.avgThroughput.type} sparklineData={kpiData.avgThroughput.data} color="#7c3aed" />
-      </div>
-
-      {/* Main Charts Row */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <div className="xl:col-span-2">
+      {/* Charts Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-8">
           <ThroughputChart data={throughputData} />
         </div>
-        <div className="xl:col-span-1">
+        <div className="lg:col-span-4">
           <DialectDistribution data={dialectData} />
         </div>
       </div>
 
-      {/* Secondary Row */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <FailureRCACards data={failureData} />
-      </div>
-      
-      {/* Bottom padding for scroll */}
-      <div className="h-10 shrink-0" />
+      {/* Failure RCA Row */}
+      <FailureRCACards data={failureData} />
     </div>
   )
 }

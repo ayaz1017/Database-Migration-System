@@ -1,57 +1,49 @@
-import React from 'react'
-import { motion } from 'framer-motion'
-import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis } from 'recharts'
-import { Database } from 'lucide-react'
+import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts'
 
-const PIE_COLORS = ['#7c3aed', '#3b82f6', '#f59e0b', '#14b8a6', '#ec4899', '#f97316']
+const PIE_COLORS = ['#10b981', '#e4e4e7', '#71717a', '#3f3f46', '#a1a1aa', '#52525b']
+
+function CustomTooltip({ active, payload }) {
+  if (active && payload && payload.length) {
+    return (
+      <div className="bg-[#0f0f12] border border-[#222226] p-3 rounded-md shadow-xl space-y-1 text-xs font-mono">
+        <div className="text-[#f4f4f5] font-medium">{payload[0].payload.name}</div>
+        <div className="text-[#a1a1aa]">
+          Migrations: <span className="text-[#f4f4f5]">{payload[0].value}</span>
+        </div>
+        {payload[0].payload.failureRate !== undefined && (
+          <div className="text-rose-400">Fail Rate: {payload[0].payload.failureRate}%</div>
+        )}
+      </div>
+    )
+  }
+  return null
+}
 
 export default function DialectDistribution({ data }) {
-  
-  const CustomTooltip = ({ active, payload }) => {
-    if (active && payload && payload.length) {
-      return (
-        <div className="bg-bg-panel/90 backdrop-blur-md border border-white/10 p-3 rounded-lg shadow-2xl space-y-1 text-sm font-mono">
-          <div className="text-text-primary font-bold">{payload[0].payload.name}</div>
-          <div className="text-text-secondary">Migrations: <span className="text-text-primary">{payload[0].value}</span></div>
-          {payload[0].payload.failureRate !== undefined && (
-             <div className="text-red-400">Fail Rate: {payload[0].payload.failureRate}%</div>
-          )}
-        </div>
-      )
-    }
-    return null
-  }
+  const totalPipes = data.reduce((a, b) => a + b.value, 0)
 
   return (
-    <motion.div 
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="p-6 bg-bg-raised backdrop-blur-xl border border-border-default rounded-2xl w-full h-[400px] flex flex-col shadow-sm"
-    >
-      <div className="flex items-center space-x-3 mb-6 shrink-0">
-        <div className="w-8 h-8 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
-          <Database className="w-4 h-4" />
-        </div>
-        <div>
-          <h2 className="text-[12px] uppercase font-semibold tracking-[0.06em] font-sans text-text-primary">Dialect Pipeline Distribution</h2>
-          <p className="font-sans text-caption text-text-secondary mt-1">Source to Target engine mappings</p>
-        </div>
+    <div className="p-5 bg-[#0c0c0e] border border-[#202024] rounded-lg w-full h-[380px] flex flex-col shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]">
+      <div className="mb-4 shrink-0">
+        <h2 className="text-sm font-medium text-[#f4f4f5]">Dialect Distribution</h2>
+        <p className="font-sans text-xs text-[#71717a] mt-0.5">
+          Source-to-target mappings
+        </p>
       </div>
 
-      <div className="flex-1 w-full min-h-0 flex flex-col md:flex-row gap-6 items-center">
-        {/* Donut Chart */}
-        <div className="flex-1 w-full h-full relative">
+      <div className={`flex-1 w-full min-h-0 flex ${data.length > 0 ? 'flex-col sm:flex-row gap-4' : 'items-center justify-center'}`}>
+        <div className="flex-1 w-full h-full relative min-h-[180px]">
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie
                 data={data}
-                innerRadius="60%"
-                outerRadius="90%"
-                paddingAngle={5}
+                innerRadius="62%"
+                outerRadius="88%"
+                paddingAngle={4}
                 dataKey="value"
                 stroke="none"
               >
-                {data.map((entry, index) => (
+                {data.map((_, index) => (
                   <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
                 ))}
               </Pie>
@@ -59,31 +51,40 @@ export default function DialectDistribution({ data }) {
             </PieChart>
           </ResponsiveContainer>
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none flex-col">
-            <span className="font-sans text-h3 font-bold text-text-primary tracking-tighter">
-              {data.reduce((a, b) => a + b.value, 0)}
+            <span className="font-mono text-2xl font-semibold text-[#f4f4f5] tabular-nums">
+              {totalPipes}
             </span>
-            <span className="font-sans text-caption text-text-secondary tracking-widest mt-1">Total Pipes</span>
+            <span className="font-mono text-[11px] text-[#71717a] mt-1">
+              Total Pipelines
+            </span>
           </div>
         </div>
 
-        {/* Legend / Bar Info */}
-        <div className="flex-1 w-full space-y-2.5 overflow-y-auto pr-1">
-          {data.map((item, index) => (
-            <div key={item.name} className="p-2.5 bg-bg-overlay border border-border-default rounded-xl hover:border-border-strong transition-colors flex items-center justify-between gap-2">
-              <div className="flex items-center space-x-2 min-w-0">
-                <div className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: PIE_COLORS[index % PIE_COLORS.length] }} />
-                <span className="font-sans text-xs font-semibold text-text-primary truncate" title={item.name}>
-                  {item.name.replace(' -> ', ' \u2192 ')}
-                </span>
+        {data.length > 0 && (
+          <div className="flex-1 w-full space-y-2 overflow-y-auto pr-1 custom-scrollbar">
+            {data.map((item, index) => (
+              <div
+                key={item.name}
+                className="p-2.5 bg-[#09090b] border border-[#202024] rounded-md flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <div
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: PIE_COLORS[index % PIE_COLORS.length] }}
+                  />
+                  <span className="font-mono text-xs text-[#e4e4e7] truncate" title={item.name}>
+                    {item.name.replace(' -> ', ' \u2192 ')}
+                  </span>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="font-mono text-xs font-medium text-[#f4f4f5] tabular-nums">{item.value}</div>
+                  <div className="font-mono text-[10px] text-[#71717a]">{item.failureRate}% fail</div>
+                </div>
               </div>
-              <div className="text-right shrink-0">
-                <div className="font-mono text-xs font-bold text-text-primary">{item.value}</div>
-                <div className="font-sans text-[10px] text-text-secondary whitespace-nowrap">{item.failureRate}% Fail Rate</div>
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
-    </motion.div>
+    </div>
   )
 }

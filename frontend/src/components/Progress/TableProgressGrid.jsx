@@ -1,6 +1,5 @@
-import React, { useMemo } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { CheckCircle2, Loader2, AlertCircle, Clock, AlertTriangle } from 'lucide-react'
+import { memo, useMemo } from 'react'
+import { CheckCircle2, Loader2, AlertCircle, Clock, MinusCircle } from 'lucide-react'
 import { useMigrationStore } from '../../store/useMigrationStore'
 
 const formatNumber = (num) =>
@@ -9,100 +8,100 @@ const formatNumber = (num) =>
 const getStatusIcon = (status) => {
   switch (status) {
     case 'completed':
-      return <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+      return <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
     case 'running':
-      return <Loader2 className="w-4 h-4 text-accent animate-spin" />
+      return <Loader2 className="w-3.5 h-3.5 text-[#f4f4f5] animate-spin shrink-0" />
     case 'failed':
-      return <AlertCircle className="w-4 h-4 text-red-400" />
+      return <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
     case 'skipped':
-      return <AlertTriangle className="w-4 h-4 text-orange-400" />
+      return <MinusCircle className="w-3.5 h-3.5 text-[#71717a] shrink-0" />
     case 'pending':
     default:
-      return <Clock className="w-4 h-4 text-amber-400" />
+      return <Clock className="w-3.5 h-3.5 text-[#52525b] shrink-0" />
   }
 }
 
 const getStatusBadge = (status) => {
   switch (status) {
     case 'completed':
-      return <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded text-caption font-mono uppercase">Done</span>
+      return <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-1.5 py-0.5 rounded text-[10px] font-mono uppercase">Done</span>
     case 'running':
-      return <span className="bg-accent/10 text-accent border border-accent/20 px-2 py-0.5 rounded text-caption font-mono uppercase animate-pulse">Migrating</span>
+      return <span className="bg-[#18181b] text-[#f4f4f5] border border-[#27272a] px-1.5 py-0.5 rounded text-[10px] font-mono uppercase">Running</span>
     case 'failed':
-      return <span className="bg-red-500/10 text-red-400 border border-red-500/20 px-2 py-0.5 rounded text-caption font-mono uppercase">Failed</span>
+      return <span className="bg-red-500/10 text-red-400 border border-red-500/20 px-1.5 py-0.5 rounded text-[10px] font-mono uppercase">Failed</span>
     case 'skipped':
-      return <span className="bg-orange-500/10 text-orange-400 border border-orange-500/20 px-2 py-0.5 rounded text-caption font-mono uppercase">Skipped</span>
+      return <span className="bg-[#18181b] text-[#71717a] border border-[#222226] px-1.5 py-0.5 rounded text-[10px] font-mono uppercase">Skipped</span>
     case 'pending':
     default:
-      return <span className="bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded text-caption font-mono uppercase">Queued</span>
+      return <span className="bg-[#111114] text-[#71717a] border border-[#222226] px-1.5 py-0.5 rounded text-[10px] font-mono uppercase">Pending</span>
   }
 }
 
 const getTypeBadge = (objectType) => {
   if (!objectType || objectType === 'table') return null
-  const typeMap = {
-    view: { bg: 'bg-blue-500/10', text: 'text-blue-400', border: 'border-blue-500/20', label: 'VIEW' },
-    procedure: { bg: 'bg-purple-500/10', text: 'text-purple-400', border: 'border-purple-500/20', label: 'PROC' },
-    trigger: { bg: 'bg-pink-500/10', text: 'text-pink-400', border: 'border-pink-500/20', label: 'TRIG' }
+  const labelMap = {
+    view: 'VIEW',
+    procedure: 'PROC',
+    trigger: 'TRIG',
   }
-  const conf = typeMap[objectType] || { bg: 'bg-gray-500/10', text: 'text-gray-400', border: 'border-gray-500/20', label: objectType.toUpperCase() }
-  return <span className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-mono border ${conf.bg} ${conf.text} ${conf.border}`}>{conf.label}</span>
+  const label = labelMap[objectType] || objectType.toUpperCase()
+  return (
+    <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#18181b] text-[#a1a1aa] border border-[#27272a]">
+      {label}
+    </span>
+  )
 }
 
 const getBarColor = (status) => {
   switch (status) {
-    case 'completed': return 'bg-emerald-500'
-    case 'running': return 'bg-accent'
-    case 'failed': return 'bg-red-500'
-    case 'skipped': return 'bg-orange-500/30'
+    case 'completed':
+      return 'bg-emerald-500'
+    case 'running':
+      return 'bg-emerald-500/80'
+    case 'failed':
+      return 'bg-red-500'
+    case 'skipped':
     case 'pending':
-    default: return 'bg-amber-500/30'
+    default:
+      return 'bg-[#3f3f46]'
   }
 }
 
-const getBorderColor = (status) => {
-  switch (status) {
-    case 'completed': return 'border-emerald-500/20'
-    case 'running': return 'border-accent/30'
-    case 'failed': return 'border-red-500/20'
-    case 'skipped': return 'border-orange-500/20'
-    case 'pending':
-    default: return 'border-amber-500/10'
-  }
-}
-
-const TableProgressRow = React.memo(function TableProgressRow({ table }) {
+const TableProgressRow = memo(function TableProgressRow({ table }) {
   const percent = useMemo(() => {
-    return table.rows_total > 0 ? (table.rows_done / table.rows_total) * 100 : 0
-  }, [table.rows_done, table.rows_total])
+    if (table.status === 'completed' && table.rows_total > 0) return 100
+    return table.rows_total > 0 ? Math.min(100, (table.rows_done / table.rows_total) * 100) : 0
+  }, [table.rows_done, table.rows_total, table.status])
 
   return (
-    <div className={`bg-white/[0.02] border p-3 rounded-xl ${getBorderColor(table.status)}`}>
-      <div className="flex justify-between items-center mb-2">
-        <div className="flex items-center space-x-2">
+    <div className="bg-[#09090b] border border-[#1c1c20] hover:border-[#27272a] p-3 rounded-md transition-colors">
+      <div className="flex justify-between items-center gap-2 mb-2">
+        <div className="flex items-center gap-2 min-w-0">
           {getStatusIcon(table.status)}
-          <div className="flex items-center">
-            <span className="font-mono font-semibold text-white">{table.name}</span>
+          <div className="flex items-center min-w-0">
+            <span className="font-mono font-medium text-[#f4f4f5] text-xs truncate">{table.name}</span>
             {getTypeBadge(table.object_type)}
           </div>
           {getStatusBadge(table.status)}
         </div>
-        <div className="font-mono text-caption text-gray-300">
+        <div className="font-mono text-[11px] text-[#a1a1aa] tabular-nums text-right shrink-0">
           {table.rows_total > 0 ? (
             <>
               {formatNumber(table.rows_done)} / {formatNumber(table.rows_total)}
-              <span className="ml-2 text-gray-500">({percent.toFixed(1)}%)</span>
+              <span className="ml-1.5 text-[#71717a]">({percent.toFixed(0)}%)</span>
             </>
           ) : (
-            <span className="text-amber-400/70 text-caption font-mono uppercase">Queued</span>
+            <span className="text-[#71717a] text-[10px] font-mono uppercase">
+              {table.status === 'completed' ? 'Done' : 'Queued'}
+            </span>
           )}
         </div>
       </div>
 
-      <div className="w-full h-1.5 bg-black/50 rounded-full overflow-hidden flex">
+      <div className="w-full h-1 bg-[#18181b] rounded-full overflow-hidden">
         <div
           style={{ width: `${percent}%`, transition: 'width 0.3s ease-out' }}
-          className={`h-full ${getBarColor(table.status)}`}
+          className={`h-full rounded-full ${getBarColor(table.status)}`}
         />
       </div>
     </div>
@@ -123,23 +122,19 @@ function TableProgressGrid({ tables }) {
   }, [tableList])
 
   return (
-    <div className="bg-black/40 backdrop-blur-xl border border-white/10 rounded-2xl flex flex-col h-[400px]">
-      <div className="p-4 border-b border-white/10 flex items-center justify-between shrink-0">
-        <div>
-          <h3 className="font-sans font-semibold text-body-sm text-stark-white uppercase tracking-wider">Table Worker Progress</h3>
-          <p className="text-xs font-mono text-gray-500 mt-1">Live data ingestion by worker node</p>
-        </div>
-        <div className="flex space-x-3 text-[10px] font-mono text-gray-400">
-          <span className="flex items-center"><CheckCircle2 className="w-3 h-3 text-emerald-400 mr-1" /> Completed</span>
-          <span className="flex items-center"><Loader2 className="w-3 h-3 text-accent mr-1 animate-spin" /> Running</span>
-          <span className="flex items-center"><Clock className="w-3 h-3 text-amber-400 mr-1" /> Queued</span>
-          <span className="flex items-center"><AlertTriangle className="w-3 h-3 text-orange-400 mr-1" /> Skipped</span>
-        </div>
+    <div className="border border-[#202024] rounded-lg bg-[#0c0c0e] flex flex-col h-[380px] overflow-hidden">
+      <div className="h-10 px-4 border-b border-[#1c1c20] flex items-center justify-between shrink-0">
+        <h3 className="font-mono text-[11px] font-medium text-[#d4d4d8] uppercase tracking-wider">
+          Table Worker Progress
+        </h3>
+        <span className="font-mono text-[10px] text-[#71717a] uppercase tracking-wider">
+          {sortedTables.length} {sortedTables.length === 1 ? 'object' : 'objects'}
+        </span>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
+      <div className="flex-1 overflow-y-auto p-3 space-y-2 custom-scrollbar">
         {sortedTables.length === 0 ? (
-          <div className="text-gray-500 font-mono text-sm italic text-center py-8">
+          <div className="text-[#52525b] font-mono text-xs text-center py-8">
             Waiting for table discovery...
           </div>
         ) : (
@@ -152,4 +147,4 @@ function TableProgressGrid({ tables }) {
   )
 }
 
-export default React.memo(TableProgressGrid)
+export default memo(TableProgressGrid)

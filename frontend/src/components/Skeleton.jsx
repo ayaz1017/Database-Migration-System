@@ -1,5 +1,3 @@
-import React from 'react'
-
 export default function Skeleton({ className = '', variant = 'rect', width, height }) {
   const styles = {
     width: width || undefined,

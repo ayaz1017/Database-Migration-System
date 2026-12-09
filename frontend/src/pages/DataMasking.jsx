@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ShieldCheck, Plus, Trash2, Edit3, Eye, Play, CheckCircle2, Lock, Table, Sparkles, AlertCircle, RefreshCw, Layers } from 'lucide-react'
+import { ShieldCheck, Plus, Trash2, Edit3, Play, CheckCircle2, Lock, Table, Sparkles, RefreshCw, Layers } from 'lucide-react'
 import apiClient from '../apiClient'
 import { API_BASE_URL } from '../config'
 import toast from 'react-hot-toast'
@@ -42,11 +42,7 @@ export default function DataMasking() {
   const [previewResult, setPreviewResult] = useState(null)
   const [previewing, setPreviewing] = useState(false)
 
-  useEffect(() => {
-    fetchRules()
-  }, [])
-
-  const fetchRules = async () => {
+  const fetchRules = useCallback(async () => {
     setLoading(true)
     try {
       const res = await apiClient.fetchWithAuth(`${API_BASE_URL}/api/masking-rules`)
@@ -62,7 +58,21 @@ export default function DataMasking() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    let isCancelled = false
+    const loadRules = async () => {
+      await Promise.resolve()
+      if (!isCancelled) {
+        await fetchRules()
+      }
+    }
+    loadRules()
+    return () => {
+      isCancelled = true
+    }
+  }, [fetchRules])
 
   const handleOpenCreateModal = () => {
     setEditingRule(null)
@@ -128,7 +138,7 @@ export default function DataMasking() {
           toast.error('Failed to create masking rule')
         }
       }
-    } catch (err) {
+    } catch {
       toast.error('Network error while saving rule')
     } finally {
       setSaving(false)
@@ -147,7 +157,7 @@ export default function DataMasking() {
       } else {
         toast.error('Failed to delete masking rule')
       }
-    } catch (e) {
+    } catch {
       toast.error('Error deleting rule')
     }
   }
@@ -158,7 +168,7 @@ export default function DataMasking() {
       let parsedRow = {}
       try {
         parsedRow = JSON.parse(sampleData)
-      } catch (err) {
+      } catch {
         toast.error('Invalid JSON sample data input')
         setPreviewing(false)
         return
@@ -187,7 +197,7 @@ export default function DataMasking() {
       } else {
         toast.error('Failed to generate preview')
       }
-    } catch (e) {
+    } catch {
       toast.error('Error executing preview')
     } finally {
       setPreviewing(false)

@@ -202,19 +202,25 @@ END;"""
             "translation_log": translation_log,
         }
 
-    async def analyze_ddl(self, ddl_statements: list[str]) -> dict[str, Any]:
+    async def analyze_ddl(self, ddl_statements: list[Any], source_dialect: str = "", target_dialect: str = "") -> dict[str, Any]:
         """
         Analyze the generated DDL using the LLM for warnings, recommendations, and unsupported object explanations.
         """
-        ddl_text = "\n\n".join(ddl_statements)
-        prompt = (
-            "Analyze this DDL for a database migration. Return ONLY valid JSON with keys: "
-            "warnings (list[str]), recommendations (list[str]), unsupported_object_explanations (list[str]).\n"
-            f"DDL:\n{ddl_text}"
-        )
+        ddl_text = "\n\n".join(s["statement"] if isinstance(s, dict) else str(s) for s in ddl_statements)
+        from backend.services.prompt_service import get_prompt
+
+        rendered = get_prompt("schema_analysis", variables={"ddl_text": ddl_text})
+        prompt = rendered.text
 
         try:
-            response_text = await self.llm_service.generate_response(prompt)
+            response_text = await self.llm_service.generate_response(
+                prompt,
+                agent_name="SchemaAgent",
+                task="schema_analysis",
+                prompt_name=rendered.name,
+                prompt_version=rendered.version,
+                prompt_source=rendered.source,
+            )
         except Exception as e:
             return {
                 "status": "skipped",

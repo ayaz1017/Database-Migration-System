@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import PipelineMap from '../components/Architecture/PipelineMap'
 import NodeInspectorPanel from '../components/Architecture/NodeInspectorPanel'
 

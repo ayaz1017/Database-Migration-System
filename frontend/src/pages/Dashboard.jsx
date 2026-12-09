@@ -1,50 +1,132 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useCallback, memo } from 'react'
 import apiClient from '../apiClient'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { Database, ChevronRight, Plus, Calendar, Clock, Layers, ShieldAlert, Sparkles, Search, SlidersHorizontal, X, ArrowRight, Zap, CheckCircle2, AlertCircle } from 'lucide-react'
+import { Activity, Database, ChevronRight, Plus, Calendar, Clock, Layers, Search, SlidersHorizontal, X, ArrowRight, CheckCircle2 } from 'lucide-react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import AnimatedCounter from '../components/AnimatedCounter'
 import EmptyState from '../components/EmptyState'
 import { DialectIcon } from '../components/DialectBadge'
 import { API_BASE_URL } from '../config'
 import { formatRows } from '../utils/formatRows'
+import { getRelativeTime } from '../utils/getRelativeTime'
 
-export function getRelativeTime(isoString) {
-  if (!isoString) return ''
-  const date = new Date(isoString)
-  const now = new Date()
-  const diffMs = now - date
-  
-  if (isNaN(date.getTime())) return isoString
-  
-  const diffMins = Math.floor(diffMs / 60000)
-  const diffHours = Math.floor(diffMins / 60)
-  const diffDays = Math.floor(diffHours / 24)
-
-  if (diffMins < 1) return 'just now'
-  if (diffMins < 60) return `${diffMins}m ago`
-  if (diffHours < 24) return `${diffHours}h ago`
-  if (diffDays === 1) return 'yesterday'
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-}
-
-// Helper for DB Dialect badge color tinting (FIX 3)
 function getDialectBadgeStyle(dialect) {
   const d = (dialect || '').toUpperCase()
   if (d.includes('MSSQL') || d.includes('SQL SERVER')) {
-    return 'bg-orange-500/10 text-orange-400 border-orange-500/20'
+    return 'bg-[#141417] text-amber-300/90 border-[#27272a]'
   }
   if (d.includes('POSTGRES')) {
-    return 'bg-blue-500/10 text-blue-400 border-blue-500/20'
+    return 'bg-[#141417] text-sky-300/90 border-[#27272a]'
   }
   if (d.includes('MYSQL')) {
-    return 'bg-teal-500/10 text-teal-400 border-teal-500/20'
+    return 'bg-[#141417] text-emerald-300/90 border-[#27272a]'
   }
   if (d.includes('ORACLE')) {
-    return 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+    return 'bg-[#141417] text-orange-300/90 border-[#27272a]'
   }
-  return 'bg-white/5 text-text-primary border-border-default'
+  return 'bg-[#141417] text-[#d4d4d8] border-[#27272a]'
 }
+
+const JobRowCard = memo(function JobRowCard({ m, shouldReduceMotion, cardVariants, compact = false }) {
+  const isFailed = m.status === 'FAILED'
+  const isSuccess = m.status === 'SUCCESS'
+  const isPartial = m.status === 'PARTIAL' || m.status.toUpperCase().startsWith('COMPLETED')
+  const isActive = m.status === 'IN_PROGRESS' || m.status === 'RUNNING' || m.status === 'in_progress' || m.status === 'running'
+
+  const leftAccentClass = isFailed
+    ? 'bg-rose-500'
+    : isPartial
+    ? 'bg-amber-400'
+    : 'bg-[#10b981]'
+
+  return (
+    <motion.div
+      variants={cardVariants}
+      whileHover={shouldReduceMotion ? {} : { y: -1 }}
+      className="group relative rounded-lg bg-[#0f0f12] hover:bg-[#141417] border border-[#202024] hover:border-[#2e2e34] transition-colors duration-200 overflow-hidden"
+    >
+      <div className={`absolute left-0 top-3 bottom-3 w-[2px] rounded-r-full ${leftAccentClass} opacity-80 group-hover:opacity-100 transition-opacity`} />
+
+      <Link to={`/app/report/${m.id}`} className={`block ${compact ? 'p-4' : 'p-5'}`}>
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pl-2">
+          <div className={compact ? 'space-y-2.5' : 'space-y-3'}>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h3 className={`font-mono font-medium ${compact ? 'text-sm' : 'text-[15px]'} text-[#f4f4f5] tracking-tight`}>
+                {m.name}
+              </h3>
+
+              {isSuccess ? (
+                <span className="inline-flex items-center gap-1.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded text-[10px] font-mono font-medium tracking-wide">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#10b981]" />
+                  <span>COMPLETED</span>
+                </span>
+              ) : isPartial ? (
+                <span className="inline-flex items-center gap-1.5 bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded text-[10px] font-mono font-medium tracking-wide">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                  <span>PARTIAL</span>
+                </span>
+              ) : isActive ? (
+                <span className="inline-flex items-center gap-1.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded text-[10px] font-mono font-medium tracking-wide">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#10b981]" />
+                  <span>RUNNING</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 bg-rose-500/10 text-rose-400 border border-rose-500/20 px-2 py-0.5 rounded text-[10px] font-mono font-medium tracking-wide">
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                  <span>FAILED</span>
+                </span>
+              )}
+
+              <span className="text-xs text-[#71717a] font-mono flex items-center gap-1.5">
+                {compact ? <Clock className="w-3 h-3" /> : <Calendar className="w-3.5 h-3.5" />}
+                {getRelativeTime(m.date)}
+              </span>
+            </div>
+
+            <div className="inline-flex items-center gap-2">
+              <div className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded border ${compact ? 'text-[11px]' : 'text-xs'} font-mono font-medium uppercase ${getDialectBadgeStyle(m.sourceType)}`}>
+                <DialectIcon dialect={m.sourceType.toLowerCase()} className="w-3.5 h-3.5" />
+                <span>{m.sourceType}</span>
+              </div>
+              <ArrowRight className="w-3.5 h-3.5 text-[#52525b] group-hover:text-[#a1a1aa] transition-colors" />
+              <div className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded border ${compact ? 'text-[11px]' : 'text-xs'} font-mono font-medium uppercase ${getDialectBadgeStyle(m.targetType)}`}>
+                <DialectIcon dialect={m.targetType.toLowerCase()} className="w-3.5 h-3.5" />
+                <span>{m.targetType}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className={`bg-[#09090b] border border-[#1c1c20] rounded-md ${compact ? 'px-3 py-1.5 min-w-[76px]' : 'px-3.5 py-2 min-w-[86px]'} flex flex-col items-start`}>
+              <span className="text-[10px] tracking-wider uppercase text-[#71717a] font-mono">Tables</span>
+              <span className={`font-mono tabular-nums ${compact ? 'text-xs' : 'text-sm'} font-medium ${isFailed && m.tables === 0 ? 'text-[#71717a]' : 'text-[#f4f4f5]'}`}>
+                {m.tables}
+              </span>
+            </div>
+
+            <div className={`bg-[#09090b] border border-[#1c1c20] rounded-md ${compact ? 'px-3 py-1.5 min-w-[90px]' : 'px-3.5 py-2 min-w-[100px]'} flex flex-col items-start`}>
+              <span className="text-[10px] tracking-wider uppercase text-[#71717a] font-mono">{compact ? 'Rows' : 'Rows Synced'}</span>
+              <span className={`font-mono tabular-nums ${compact ? 'text-xs' : 'text-sm'} font-medium ${isFailed && m.rows === 0 ? 'text-[#71717a]' : 'text-[#f4f4f5]'}`}>
+                {formatRows(m.rows)}
+              </span>
+            </div>
+
+            <div className={`bg-[#09090b] border border-[#1c1c20] rounded-md ${compact ? 'px-3 py-1.5 min-w-[76px]' : 'px-3.5 py-2 min-w-[86px]'} flex flex-col items-start`}>
+              <span className="text-[10px] tracking-wider uppercase text-[#71717a] font-mono">Duration</span>
+              <span className={`font-mono tabular-nums ${compact ? 'text-xs' : 'text-sm'} font-medium ${isFailed && m.time === 0 ? 'text-[#71717a]' : 'text-[#f4f4f5]'}`}>
+                {m.time ? `${m.time.toFixed(2)}s` : '0.00s'}
+              </span>
+            </div>
+
+            <div className={`${compact ? 'w-7 h-7' : 'ml-1 w-8 h-8'} rounded-md bg-[#09090b] border border-[#202024] flex items-center justify-center text-[#71717a] group-hover:text-[#f4f4f5] transition-colors`}>
+              <ChevronRight className="w-4 h-4" />
+            </div>
+          </div>
+        </div>
+      </Link>
+    </motion.div>
+  )
+})
 
 export default function Dashboard() {
   const [migrations, setMigrations] = useState([])
@@ -65,7 +147,7 @@ export default function Dashboard() {
   // Tab State: 'feed' or 'archives'
   const [activeTab, setActiveTab] = useState(location.pathname === '/app/history' ? 'archives' : 'feed')
 
-  const fetchMigrations = async () => {
+  const fetchMigrations = useCallback(async () => {
     try {
       const res = await apiClient.fetchWithAuth(`${API_BASE_URL}/api/migrations/history`)
       if (res.ok) {
@@ -85,37 +167,41 @@ export default function Dashboard() {
         }))
         setMigrations(mapped)
       }
-    } catch(e) {
+    } catch (e) {
       console.error('Failed to fetch migrations:', e)
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
     let timeoutId
+    let isCancelled = false
+
     const pollMigrations = async () => {
       await fetchMigrations()
-      const hasActive = migrations.some(m => 
+      if (isCancelled) return
+      const hasActive = migrations.some(m =>
         m.status === 'IN_PROGRESS' || m.status === 'RUNNING' || m.status === 'in_progress' || m.status === 'running'
       )
       timeoutId = setTimeout(pollMigrations, hasActive ? 3000 : 12000)
     }
-    
+
     pollMigrations()
-    return () => clearTimeout(timeoutId)
-  }, [migrations.length])
+    return () => {
+      isCancelled = true
+      clearTimeout(timeoutId)
+    }
+  }, [fetchMigrations, migrations.length])
 
-  // Global Metrics
-  const totalPipelines = migrations.length;
-  const totalRows = migrations.reduce((acc, m) => acc + (m.rows || 0), 0);
-  const avgValidation = migrations.length 
-    ? Math.round(migrations.reduce((acc, m) => acc + (m.score || 0), 0) / migrations.length) 
-    : 0;
-
-  // System Accuracy color based on value (FIX 2)
-  const accuracyBorderColor = avgValidation < 50 ? 'border-t-red-500' : avgValidation <= 80 ? 'border-t-amber-500' : 'border-t-emerald-500'
-  const accuracyBgBarColor = avgValidation < 50 ? 'bg-red-500' : avgValidation <= 80 ? 'bg-amber-500' : 'bg-emerald-500'
+  // Global Metrics (memoized)
+  const totalPipelines = migrations.length
+  const totalRows = useMemo(() => migrations.reduce((acc, m) => acc + (m.rows || 0), 0), [migrations])
+  const avgValidation = useMemo(() => {
+    return migrations.length
+      ? Math.round(migrations.reduce((acc, m) => acc + (m.score || 0), 0) / migrations.length)
+      : 0
+  }, [migrations])
 
   // Memoized Search & Filters
   const filteredHistory = useMemo(() => {
@@ -123,7 +209,7 @@ export default function Dashboard() {
 
     if (search.trim()) {
       const query = search.toLowerCase()
-      result = result.filter(item => 
+      result = result.filter(item =>
         item.id.toLowerCase().includes(query) ||
         item.sourceType.toLowerCase().includes(query) ||
         item.targetType.toLowerCase().includes(query) ||
@@ -163,419 +249,296 @@ export default function Dashboard() {
   // Pagination
   const indexOfLastItem = currentPage * itemsPerPage
   const indexOfFirstItem = indexOfLastItem - itemsPerPage
-  const currentItems = filteredHistory.slice(indexOfFirstItem, indexOfLastItem)
+  const currentItems = useMemo(() => filteredHistory.slice(indexOfFirstItem, indexOfLastItem), [filteredHistory, indexOfFirstItem, indexOfLastItem])
   const totalPages = Math.ceil(filteredHistory.length / itemsPerPage)
 
-  const handleClearFilters = () => {
+  const handleClearFilters = useCallback(() => {
     setSearch('')
     setStatusFilter('ALL')
     setSourceDialect('ALL')
     setTargetDialect('ALL')
     setSortBy('recent')
     setCurrentPage(1)
-  }
+  }, [])
 
-  // Animation variants (80ms stagger delay - FIX 3)
-  const containerVariants = {
+  const containerVariants = useMemo(() => ({
     hidden: { opacity: 0 },
     show: {
       opacity: 1,
-      transition: { staggerChildren: 0.08 }
+      transition: { staggerChildren: 0.06 }
     }
-  }
+  }), [])
 
-  const cardVariants = {
-    hidden: { opacity: 0, y: 15 },
-    show: { 
-      opacity: 1, 
+  const cardVariants = useMemo(() => ({
+    hidden: { opacity: 0, y: 8 },
+    show: {
+      opacity: 1,
       y: 0,
-      transition: { duration: 0.3, ease: 'easeOut' }
+      transition: { duration: 0.2, ease: 'easeOut' }
     }
-  }
+  }), [])
+
+  const recentFour = useMemo(() => migrations.slice(0, 4), [migrations])
 
   return (
-    <div className="p-6 md:p-10 max-w-7xl mx-auto space-y-10 relative selection:bg-accent/30 selection:text-accent-solid">
-      
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-6">
-        <div className="space-y-1.5">
-          <motion.h1 
-            initial={shouldReduceMotion ? {} : { opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="font-sans text-2xl font-bold text-white tracking-tight"
-          >
-            Migration Console
-          </motion.h1>
-          <motion.p 
-            initial={shouldReduceMotion ? {} : { opacity: 0, y: -5 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-            className="font-sans text-xs text-zinc-400"
-          >
-            Active replication streams and schema transformation logs
-          </motion.p>
+    <div className="max-w-6xl mx-auto px-6 py-8 w-full relative selection:bg-zinc-800 selection:text-white">
+
+      {/* C. Console Header Row */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl font-semibold tracking-[-0.02em] text-[#f4f4f5] font-sans">
+              Migration Console
+            </h1>
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded">
+              <span className="relative flex h-1.5 w-1.5">
+                <span className="absolute inline-flex h-full w-full rounded-full bg-[#10b981] flux-ping-emerald" />
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#10b981]" />
+              </span>
+              <span>Live</span>
+            </span>
+          </div>
+          <p className="mt-1 text-sm text-[#a1a1aa]">
+            Active replication streams and schema transformation logs.
+          </p>
         </div>
-        
-        <motion.div
-          initial={shouldReduceMotion ? {} : { opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ delay: 0.2 }}
+
+        <Link
+          to="/app/new"
+          className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-md bg-[#ffffff] text-[#09090b] text-sm font-medium hover:bg-[#e4e4e7] active:scale-[0.98] transition-all duration-150 shrink-0"
         >
-          <Link 
-            to="/app/new" 
-            className="inline-flex items-center justify-center space-x-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-all duration-150 shadow-sm cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Migration</span>
-          </Link>
-        </motion.div>
+          <Plus className="w-4 h-4" />
+          <span>New Migration</span>
+        </Link>
       </div>
 
-      {/* Stats Summary Bento Grid */}
-      {isLoading ? (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 animate-pulse h-28">
-          <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl"></div>
-          <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl"></div>
-          <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl"></div>
-        </div>
-      ) : (
-        <motion.div 
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1, duration: 0.3 }}
-          className="grid grid-cols-1 md:grid-cols-3 gap-4"
-        >
-          {/* Card 1: Pipelines Executed */}
-          <div className="relative p-5 bg-[#121216] border border-zinc-800 rounded-xl overflow-hidden group hover:border-zinc-700 transition-colors">
-            <Layers className="absolute top-4 right-4 w-5 h-5 text-zinc-600 opacity-40 pointer-events-none" />
-            <div className="relative z-10 space-y-2">
-              <span className="text-xs text-zinc-400 font-medium block">
-                Pipelines executed
-              </span>
-              <div className="flex items-baseline">
-                <span className="font-sans text-2xl font-bold text-white">
-                  <AnimatedCounter value={totalPipelines} duration={1.2} />
-                </span>
-                <span className="text-xs font-normal text-zinc-500 font-mono ml-2">total</span>
-              </div>
-            </div>
+      {/* D. Unified 3-Column Metric Bar */}
+      <div className="mt-8">
+        {isLoading ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#1c1c20] border border-[#202024] rounded-lg bg-[#0c0c0e]">
+            <div className="p-5 h-[116px] animate-pulse" />
+            <div className="p-5 h-[116px] animate-pulse" />
+            <div className="p-5 h-[116px] animate-pulse" />
           </div>
-
-          {/* Card 2: Records Synced */}
-          <div className="relative p-5 bg-[#121216] border border-zinc-800 rounded-xl overflow-hidden group hover:border-zinc-700 transition-colors">
-            <Database className="absolute top-4 right-4 w-5 h-5 text-zinc-600 opacity-40 pointer-events-none" />
-            <div className="relative z-10 space-y-2">
-              <span className="text-xs text-zinc-400 font-medium block">
-                Records synced
-              </span>
-              <div className="flex items-baseline">
-                <span className="font-sans text-2xl font-bold text-white">
-                  <AnimatedCounter value={totalRows} duration={1.2} />
-                </span>
-                <span className="text-xs font-normal text-zinc-500 font-mono ml-2">rows</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Card 3: Parity Verification (Differentiated Audit Status Badge) */}
-          <div className="relative p-5 bg-[#101512] border border-emerald-500/25 rounded-xl overflow-hidden group transition-colors">
-            <div className="relative z-10 space-y-2.5">
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#1c1c20] border border-[#202024] rounded-lg bg-[#0c0c0e] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]">
+            {/* Cell 1: Pipelines Executed */}
+            <div className="p-5">
               <div className="flex items-center justify-between">
-                <span className="text-xs text-zinc-300 font-medium">
-                  Parity verification
+                <span className="text-xs text-[#a1a1aa]">Pipelines executed</span>
+                <Layers className="w-[15px] h-[15px] text-[#71717a]" />
+              </div>
+              <div className="mt-3 flex items-baseline gap-2">
+                <span className="text-2xl font-semibold font-mono tabular-nums text-[#f4f4f5]">
+                  <AnimatedCounter value={totalPipelines} duration={1.0} />
                 </span>
+                <span className="text-[11px] font-mono text-[#71717a] uppercase">TOTAL</span>
+              </div>
+              <p className="mt-1.5 text-xs text-[#71717a]">Active &amp; archived pipelines</p>
+            </div>
+
+            {/* Cell 2: Records Synced */}
+            <div className="p-5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-[#a1a1aa]">Records synced</span>
+                <Database className="w-[15px] h-[15px] text-[#71717a]" />
+              </div>
+              <div className="mt-3 flex items-baseline gap-2">
+                <span className="text-2xl font-semibold font-mono tabular-nums text-[#f4f4f5]">
+                  <AnimatedCounter value={totalRows} duration={1.0} />
+                </span>
+                <span className="text-[11px] font-mono text-[#71717a] uppercase">ROWS</span>
+              </div>
+              <p className="mt-1.5 text-xs text-[#71717a]">Replicated across tables</p>
+            </div>
+
+            {/* Cell 3: Parity Verification */}
+            <div className="p-5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-[#a1a1aa]">Parity verification</span>
                 {totalPipelines > 0 && avgValidation >= 99 ? (
-                  <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/25">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded">
                     <CheckCircle2 className="w-3 h-3" />
                     <span>PASSED</span>
                   </span>
                 ) : (
-                  <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-zinc-800 text-zinc-400 border border-zinc-700">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-[#71717a] bg-[#18181b] px-2 py-0.5 rounded">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#10b981]" />
                     <span>{totalPipelines > 0 ? 'MONITORING' : 'IDLE'}</span>
                   </span>
                 )}
               </div>
-
-              <div className="flex items-baseline space-x-2">
-                <span className="font-mono text-xl font-bold text-emerald-400">
-                  {totalPipelines > 0 ? `${avgValidation}%` : '--'}
+              <div className="mt-3 flex items-baseline gap-2">
+                <span className="text-2xl font-semibold font-mono tabular-nums text-[#f4f4f5]">
+                  {totalPipelines > 0 ? `${avgValidation}%` : '0%'}
                 </span>
-                <span className="text-xs text-zinc-400 font-mono">
-                  {totalPipelines > 0 ? 'checksum match' : 'no pipelines yet'}
-                </span>
+                <span className="text-[11px] font-mono text-[#71717a] uppercase">CHECKSUM MATCH</span>
               </div>
-
-              {/* Context bar + label */}
-              <div className="pt-0.5">
-                <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
-                  <motion.div 
-                    initial={{ width: 0 }}
-                    animate={{ width: `${avgValidation}%` }}
-                    transition={{ duration: 1.2, ease: 'easeOut' }}
-                    className="h-full rounded-full bg-emerald-500"
-                  />
-                </div>
-                <span className="text-[11px] text-zinc-400 mt-1 block">
-                  Byte-level SHA256 & row count audit
-                </span>
-              </div>
+              <p className="mt-1.5 text-xs text-[#71717a]">Byte-level SHA-256 &amp; row count audit</p>
             </div>
           </div>
-        </motion.div>
-      )}
+        )}
+      </div>
 
-      {/* Tabs & Main Content */}
-      <div className="space-y-6 pt-4">
-        
-        {/* Underline Tab Switcher with Badges (FIX 6) */}
-        <div className="flex items-center gap-6 border-b border-border-default pb-0">
-          <button 
+      {/* E. Activity Tabs & Empty State */}
+      <div className="mt-8">
+        <div className="border-b border-[#1c1c20] flex items-center gap-6">
+          <button
+            type="button"
             onClick={() => setActiveTab('feed')}
-            className={`pb-3 text-xs font-mono font-bold transition-colors relative flex items-center space-x-2 ${
-              activeTab === 'feed' ? 'text-text-primary' : 'text-text-tertiary hover:text-text-secondary'
+            className={`pb-3 text-sm transition-colors duration-150 flex items-center gap-2 cursor-pointer border-b-2 -mb-px ${
+              activeTab === 'feed'
+                ? 'font-medium text-[#f4f4f5] border-[#f4f4f5]'
+                : 'text-[#71717a] hover:text-[#d4d4d8] border-transparent'
             }`}
           >
-            <Sparkles className={`w-3.5 h-3.5 ${activeTab === 'feed' ? 'text-accent' : 'text-text-tertiary'}`} />
-            <span>Recent Activity ({migrations.slice(0, 4).length})</span>
-            {activeTab === 'feed' && (
-              <motion.div 
-                layoutId="active-tab-underline"
-                className="absolute bottom-0 left-0 right-0 h-0.5 bg-accent rounded-full"
-                transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-              />
-            )}
+            <Activity className="w-4 h-4" />
+            <span>Recent Activity</span>
+            <span className="ml-0.5 px-1.5 py-0.5 rounded bg-[#18181b] font-mono text-[11px] text-[#a1a1aa] tabular-nums">
+              {recentFour.length}
+            </span>
           </button>
 
-          <button 
+          <button
+            type="button"
             onClick={() => setActiveTab('archives')}
-            className={`pb-3 text-xs font-mono font-bold transition-colors relative flex items-center space-x-2 ${
-              activeTab === 'archives' ? 'text-text-primary' : 'text-text-tertiary hover:text-text-secondary'
+            className={`pb-3 text-sm transition-colors flex items-center gap-2 cursor-pointer border-b-2 -mb-px ${
+              activeTab === 'archives'
+                ? 'font-medium text-[#f4f4f5] border-[#f4f4f5]'
+                : 'text-[#71717a] hover:text-[#d4d4d8] border-transparent'
             }`}
           >
-            <Database className={`w-3.5 h-3.5 ${activeTab === 'archives' ? 'text-accent' : 'text-text-tertiary'}`} />
-            <span>Audit Archives ({migrations.length})</span>
-            {activeTab === 'archives' && (
-              <motion.div 
-                layoutId="active-tab-underline"
-                className="absolute bottom-0 left-0 right-0 h-0.5 bg-accent rounded-full"
-                transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-              />
-            )}
+            <Database className="w-4 h-4" />
+            <span>Audit Archives</span>
+            <span className="ml-0.5 px-1.5 py-0.5 rounded bg-[#18181b] font-mono text-[11px] text-[#a1a1aa] tabular-nums">
+              {migrations.length}
+            </span>
           </button>
         </div>
 
-        {/* TAB CONTENTS */}
-        <div className="min-h-[400px]">
+        {/* Tab Contents */}
+        <div className="mt-6">
           <AnimatePresence mode="wait">
-            
             {/* 1. RECENT ACTIVITY FEED */}
             {activeTab === 'feed' && (
               <motion.div
                 key="feed-tab"
-                initial={{ opacity: 0, y: 10 }}
+                initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.2 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.15 }}
                 className="space-y-4"
               >
                 {isLoading ? (
                   <div className="space-y-4">
-                    <div className="h-28 bg-bg-raised/50 border border-border-default rounded-xl animate-pulse"></div>
-                    <div className="h-28 bg-bg-raised/50 border border-border-default rounded-xl animate-pulse"></div>
+                    <div className="h-24 bg-[#0c0c0e] border border-[#202024] rounded-lg animate-pulse" />
+                    <div className="h-24 bg-[#0c0c0e] border border-[#202024] rounded-lg animate-pulse" />
                   </div>
                 ) : migrations.length === 0 ? (
-                  <EmptyState 
+                  <EmptyState
                     icon={Database}
                     title="No migrations configured"
-                    description="Connect your source and target databases to start schema translation and data replication."
+                    description="Connect a source and target database to start AST schema translation and keyset streaming."
                     actionLabel="Create your first migration"
                     onAction={() => navigate('/app/new')}
                   />
                 ) : (
-                  <motion.div 
+                  <motion.div
                     variants={containerVariants}
                     initial="hidden"
                     animate="show"
-                    className="grid gap-4"
+                    className="grid gap-3"
                   >
-                    {migrations.slice(0, 4).map(m => {
-                      const isFailed = m.status === 'FAILED'
-                      const isSuccess = m.status === 'SUCCESS'
-                      const isPartial = m.status === 'PARTIAL' || m.status.toUpperCase().startsWith('COMPLETED')
-                      const isActive = m.status === 'IN_PROGRESS' || m.status === 'RUNNING'
-
-                      // Card Left Border (FIX 3)
-                      const leftBorderClass = isFailed 
-                        ? 'border-l-[3px] border-l-red-500' 
-                        : isPartial 
-                        ? 'border-l-[3px] border-l-amber-500' 
-                        : isSuccess 
-                        ? 'border-l-[3px] border-l-emerald-500' 
-                        : 'border-l-[3px] border-l-accent'
-
-                      return (
-                        <motion.div
-                          key={m.id}
-                          variants={cardVariants}
-                          whileHover={shouldReduceMotion ? {} : { y: -2 }}
-                          className={`glass-panel rounded-xl hover:border-white/20 hover:shadow-[0_4px_20px_rgba(0,0,0,0.3)] transition-all duration-200 relative overflow-hidden group ${leftBorderClass}`}
-                        >
-                          <Link to={`/app/report/${m.id}`} className="block p-5">
-                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-                              
-                              {/* Left Side: Info & Dialects */}
-                              <div className="space-y-3">
-                                <div className="flex flex-wrap items-center gap-3">
-                                  <h3 className="font-display font-bold text-lg text-text-primary tracking-wide">{m.name}</h3>
-                                  
-                                  {/* Status Badge (FIX 3) */}
-                                  {isSuccess ? (
-                                    <span className="inline-flex items-center py-1 px-2.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-mono font-bold tracking-widest uppercase">
-                                      <span>Success</span>
-                                    </span>
-                                  ) : isPartial ? (
-                                    <span className="inline-flex items-center py-1 px-2.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-400 text-xs font-mono font-bold tracking-widest uppercase">
-                                      <span>Partial</span>
-                                    </span>
-                                  ) : isActive ? (
-                                    <span className="inline-flex items-center space-x-1.5 py-1 px-2.5 rounded bg-accent-muted border border-accent/20 text-accent-solid text-xs font-mono font-bold tracking-widest uppercase">
-                                      <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse"></span>
-                                      <span>Active</span>
-                                    </span>
-                                  ) : (
-                                    <span className="inline-flex items-center py-1 px-2.5 rounded bg-red-500/15 border border-red-500/30 text-red-400 text-xs font-mono font-bold tracking-widest uppercase">
-                                      <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse mr-1.5"></span>
-                                      <span>Failed</span>
-                                    </span>
-                                  )}
-                                  
-                                  <span className="text-xs text-text-secondary font-mono flex items-center gap-1.5 ml-2">
-                                    <Calendar className="w-3.5 h-3.5 opacity-60" />
-                                    {getRelativeTime(m.date)}
-                                  </span>
-                                </div>
-                                
-                                {/* DB Type Badges (FIX 3) */}
-                                <div className="flex items-center space-x-2.5">
-                                  <div className={`flex items-center space-x-1.5 px-2.5 py-1 rounded border text-xs font-mono font-bold uppercase ${getDialectBadgeStyle(m.sourceType)}`}>
-                                    <DialectIcon dialect={m.sourceType.toLowerCase()} className="w-3.5 h-3.5" />
-                                    <span>{m.sourceType}</span>
-                                  </div>
-                                  <ArrowRight className="w-3.5 h-3.5 text-text-tertiary group-hover:translate-x-0.5 group-hover:text-accent transition-all duration-200" />
-                                  <div className={`flex items-center space-x-1.5 px-2.5 py-1 rounded border text-xs font-mono font-bold uppercase ${getDialectBadgeStyle(m.targetType)}`}>
-                                    <DialectIcon dialect={m.targetType.toLowerCase()} className="w-3.5 h-3.5" />
-                                    <span>{m.targetType}</span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Right Side: Card Metrics (FIX 3) */}
-                              <div className="flex flex-wrap items-center gap-3">
-                                <div className="flex flex-col items-start bg-bg-sunken border border-border-default px-3 py-1.5 rounded-lg min-w-[90px]">
-                                  <span className="text-[10px] font-mono text-text-tertiary uppercase tracking-wider">Tables</span>
-                                  <span className={`text-sm font-bold font-mono ${isFailed && m.tables === 0 ? 'text-text-tertiary' : 'text-text-primary'}`}>
-                                    {m.tables}
-                                  </span>
-                                </div>
-
-                                <div className="flex flex-col items-start bg-bg-sunken border border-border-default px-3 py-1.5 rounded-lg min-w-[110px]">
-                                  <span className="text-[10px] font-mono text-text-tertiary uppercase tracking-wider">Rows Synced</span>
-                                  <span className={`text-sm font-bold font-mono ${isFailed && m.rows === 0 ? 'text-text-tertiary' : 'text-text-primary'}`}>
-                                    {formatRows(m.rows)}
-                                  </span>
-                                </div>
-
-                                <div className="flex flex-col items-start bg-bg-sunken border border-border-default px-3 py-1.5 rounded-lg min-w-[90px]">
-                                  <span className="text-[10px] font-mono text-text-tertiary uppercase tracking-wider">Duration</span>
-                                  <span className={`text-sm font-bold font-mono ${isFailed ? 'text-text-tertiary' : 'text-text-primary'}`}>
-                                    {m.time?.toFixed(2)}s
-                                  </span>
-                                </div>
-                                
-                                {/* Right chevron hover offset (FIX 3) */}
-                                <div className="ml-2 w-8 h-8 rounded-full bg-bg-sunken flex items-center justify-center group-hover:bg-accent-muted group-hover:text-accent-solid transition-colors border border-transparent group-hover:border-accent-border">
-                                  <ChevronRight className="w-4 h-4 text-text-secondary group-hover:text-accent-solid group-hover:translate-x-1 transition-transform duration-200" />
-                                </div>
-                              </div>
-                              
-                            </div>
-                          </Link>
-                        </motion.div>
-                      )
-                    })}
+                    {recentFour.map(m => (
+                      <JobRowCard
+                        key={m.id}
+                        m={m}
+                        shouldReduceMotion={shouldReduceMotion}
+                        cardVariants={cardVariants}
+                      />
+                    ))}
                   </motion.div>
                 )}
               </motion.div>
             )}
 
-            {/* 2. AUDIT ARCHIVES (FULL FILTERABLE HISTORY) */}
+            {/* 2. AUDIT ARCHIVES */}
             {activeTab === 'archives' && (
               <motion.div
                 key="archives-tab"
-                initial={{ opacity: 0, y: 10 }}
+                initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.2 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.15 }}
                 className="space-y-6"
               >
-                {/* Advanced Filters */}
-                <div className="glass-panel rounded-2xl p-5 space-y-4">
-                  <div className="flex flex-col lg:flex-row gap-4">
-                    
-                    {/* Search box */}
-                    <div className="relative flex-1 group">
-                      <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-text-tertiary group-focus-within:text-accent transition-colors" />
+                {/* Filters */}
+                <div className="rounded-lg bg-[#0c0c0e] border border-[#202024] p-4 space-y-4">
+                  <div className="flex flex-col lg:flex-row gap-3">
+                    <div className="relative flex-1">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#71717a]" />
                       <input
                         type="text"
                         placeholder="Search by job ID, database engines..."
                         value={search}
                         onChange={e => { setSearch(e.target.value); setCurrentPage(1); }}
-                        className="w-full bg-bg-sunken border border-border-default rounded-md pl-10 pr-4 py-2.5 text-xs font-mono text-text-primary placeholder-text-tertiary focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none transition-all shadow-inner"
+                        aria-label="Search migration archives"
+                        className="w-full h-9 bg-[#0f0f12] border border-[#202024] focus:border-[#52525b] rounded-md pl-9 pr-9 text-xs font-mono text-[#f4f4f5] placeholder:text-[#52525b] focus:outline-none focus-visible:outline-none transition-colors"
                       />
                       {search && (
-                        <button onClick={() => { setSearch(''); setCurrentPage(1); }} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-text-secondary hover:text-text-primary transition-colors bg-bg-raised rounded p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => { setSearch(''); setCurrentPage(1); }}
+                          aria-label="Clear search"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#71717a] hover:text-[#f4f4f5] p-1 cursor-pointer"
+                        >
                           <X className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>
 
-                    {/* Dropdowns */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                       {[
                         { val: statusFilter, set: setStatusFilter, label: 'Status', opts: [{v:'ALL', l:'All'}, {v:'SUCCESS', l:'Completed'}, {v:'PARTIAL', l:'Partial'}, {v:'FAILED', l:'Failed'}, {v:'IN_PROGRESS', l:'In Progress'}] },
                         { val: sourceDialect, set: setSourceDialect, label: 'Source', opts: [{v:'ALL', l:'All'}, {v:'MSSQL', l:'MSSQL'}, {v:'MYSQL', l:'MySQL'}, {v:'POSTGRES', l:'PostgreSQL'}, {v:'ORACLE', l:'Oracle'}] },
                         { val: targetDialect, set: setTargetDialect, label: 'Target', opts: [{v:'ALL', l:'All'}, {v:'POSTGRES', l:'PostgreSQL'}, {v:'MYSQL', l:'MySQL'}, {v:'MSSQL', l:'MSSQL'}, {v:'ORACLE', l:'Oracle'}] },
                         { val: sortBy, set: setSortBy, label: 'Sort', opts: [{v:'recent', l:'Recent'}, {v:'oldest', l:'Oldest'}, {v:'duration', l:'Speed'}, {v:'rows', l:'Volume'}] }
                       ].map((dropdown, idx) => (
-                        <div key={idx} className="relative group">
+                        <div key={idx} className="relative">
                           <select
+                            aria-label={dropdown.label}
                             value={dropdown.val}
                             onChange={e => { dropdown.set(e.target.value); setCurrentPage(1); }}
-                            className="w-full bg-bg-sunken border border-border-default rounded-md px-3 py-2.5 text-xs text-text-secondary outline-none cursor-pointer font-mono appearance-none focus:border-accent focus:ring-1 focus:ring-accent transition-all hover:bg-bg-raised"
+                            className="w-full h-9 bg-[#0f0f12] border border-[#202024] hover:border-[#2e2e34] focus:border-[#52525b] rounded-md px-3 pr-7 text-xs text-[#e4e4e7] outline-none focus-visible:outline-none cursor-pointer font-mono appearance-none transition-colors"
                           >
-                            <option value={dropdown.opts[0].v} className="text-text-tertiary">{dropdown.label}: {dropdown.opts[0].l}</option>
+                            <option value={dropdown.opts[0].v}>{dropdown.label}: {dropdown.opts[0].l}</option>
                             {dropdown.opts.slice(1).map(opt => (
                               <option key={opt.v} value={opt.v}>{opt.l}</option>
                             ))}
                           </select>
-                          <ChevronRight className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-text-tertiary pointer-events-none rotate-90" />
+                          <ChevronRight className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#71717a] pointer-events-none rotate-90" />
                         </div>
                       ))}
                     </div>
-
                   </div>
 
                   {(statusFilter !== 'ALL' || sourceDialect !== 'ALL' || targetDialect !== 'ALL' || search) && (
-                    <div className="flex items-center justify-between pt-3 border-t border-border-default text-xs font-mono">
-                      <span className="text-text-secondary">Matches: <strong className="text-text-primary font-bold">{filteredHistory.length}</strong> runs</span>
-                      <button onClick={handleClearFilters} className="text-accent-solid hover:text-accent-hover font-bold flex items-center gap-1.5 transition-colors bg-accent-muted px-2 py-1 rounded-md">
+                    <div className="flex items-center justify-between pt-3 border-t border-[#1c1c20] text-xs font-mono">
+                      <span className="text-[#71717a]">
+                        Matches: <strong className="text-[#f4f4f5] font-medium">{filteredHistory.length}</strong> runs
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleClearFilters}
+                        className="text-[#e4e4e7] hover:text-white flex items-center gap-1.5 transition-colors bg-[#141417] border border-[#27272a] hover:border-[#32323a] px-2.5 py-1 rounded-md cursor-pointer"
+                      >
                         <X className="w-3 h-3" /> Clear Filters
                       </button>
                     </div>
                   )}
                 </div>
 
-                {/* Audit Grid list (FIX 3) */}
+                {/* Audit List */}
                 {filteredHistory.length === 0 ? (
                   <EmptyState
                     icon={SlidersHorizontal}
@@ -592,89 +555,36 @@ export default function Dashboard() {
                       animate="show"
                       className="grid gap-3"
                     >
-                      {currentItems.map(m => {
-                        const isFailed = m.status === 'FAILED'
-                        const isSuccess = m.status === 'SUCCESS'
-                        const isPartial = m.status === 'PARTIAL' || m.status.startsWith('COMPLETED')
-                        const leftBorderClass = isFailed 
-                          ? 'border-l-[3px] border-l-red-500' 
-                          : isPartial 
-                          ? 'border-l-[3px] border-l-amber-500' 
-                          : isSuccess 
-                          ? 'border-l-[3px] border-l-emerald-500' 
-                          : 'border-l-[3px] border-l-accent'
-
-                        return (
-                          <motion.div
-                            key={m.id}
-                            variants={cardVariants}
-                            whileHover={shouldReduceMotion ? {} : { y: -2 }}
-                            className={`glass-panel rounded-xl hover:border-white/20 transition-all duration-200 group ${leftBorderClass}`}
-                          >
-                            <Link to={`/app/report/${m.id}`} className="block p-4">
-                              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                                <div className="space-y-2.5">
-                                  <div className="flex items-center gap-3">
-                                    <h3 className="font-mono font-bold text-sm text-text-primary">{m.name}</h3>
-                                    <span className="text-xs text-text-tertiary font-mono flex items-center gap-1">
-                                      <Clock className="w-3 h-3" /> {getRelativeTime(m.date)}
-                                    </span>
-                                    {/* Status dot */}
-                                    <span className={`w-2 h-2 rounded-full ${
-                                      isSuccess ? 'bg-emerald-400' : 
-                                      isPartial ? 'bg-amber-400' : 
-                                      m.status === 'IN_PROGRESS' || m.status === 'RUNNING' ? 'bg-accent animate-pulse' : 
-                                      'bg-red-400 animate-pulse'
-                                    }`}></span>
-                                  </div>
-                                  <div className="flex items-center space-x-1.5 text-xs text-text-secondary font-mono">
-                                    <span className={`px-2 py-0.5 rounded border text-[11px] font-bold ${getDialectBadgeStyle(m.sourceType)}`}>
-                                      {m.sourceType}
-                                    </span>
-                                    <ArrowRight className="w-3.5 h-3.5 text-text-tertiary mx-1 group-hover:translate-x-0.5 group-hover:text-accent transition-all duration-200" />
-                                    <span className={`px-2 py-0.5 rounded border text-[11px] font-bold ${getDialectBadgeStyle(m.targetType)}`}>
-                                      {m.targetType}
-                                    </span>
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center text-xs text-text-secondary gap-6 font-mono">
-                                  <span className={`flex items-center gap-1.5 ${isFailed && m.tables === 0 ? 'text-text-tertiary' : 'text-text-primary font-bold'}`}>
-                                    <Layers className="w-3.5 h-3.5 text-text-tertiary" /> {m.tables} tbls
-                                  </span>
-                                  <span className={`flex items-center gap-1.5 ${isFailed && m.rows === 0 ? 'text-text-tertiary' : 'text-text-primary font-bold'}`}>
-                                    <Database className="w-3.5 h-3.5 text-text-tertiary" /> {formatRows(m.rows)} rows
-                                  </span>
-                                  <span className={`flex items-center gap-1.5 ${isFailed ? 'text-text-tertiary' : 'text-text-primary font-bold'}`}>
-                                    <Clock className="w-3.5 h-3.5 text-text-tertiary" /> {m.time?.toFixed(2)}s
-                                  </span>
-                                  <ChevronRight className="w-4 h-4 text-text-tertiary group-hover:text-accent-solid group-hover:translate-x-1 transition-transform duration-200" />
-                                </div>
-                              </div>
-                            </Link>
-                          </motion.div>
-                        )
-                      })}
+                      {currentItems.map(m => (
+                        <JobRowCard
+                          key={m.id}
+                          m={m}
+                          compact
+                          shouldReduceMotion={shouldReduceMotion}
+                          cardVariants={cardVariants}
+                        />
+                      ))}
                     </motion.div>
 
-                    {/* Pagination */}
                     {totalPages > 1 && (
-                      <div className="flex items-center justify-between border-t border-border-default pt-5 text-xs font-mono">
-                        <span className="text-text-secondary">
-                          Page <strong className="text-text-primary">{currentPage}</strong> of <strong className="text-text-primary">{totalPages}</strong>
+                      <div className="flex items-center justify-between border-t border-[#1c1c20] pt-5 text-xs font-mono">
+                        <span className="text-[#71717a]">
+                          Page <strong className="text-[#f4f4f5] font-medium">{currentPage}</strong> of <strong className="text-[#f4f4f5] font-medium">{totalPages}</strong>
                         </span>
                         <div className="flex gap-2">
                           <button
+                            type="button"
                             onClick={() => setCurrentPage(p => Math.max(p - 1, 1))}
                             disabled={currentPage === 1}
-                            className="px-4 py-2 bg-bg-raised border border-border-default rounded hover:bg-bg-overlay hover:text-text-primary disabled:opacity-40 disabled:hover:bg-bg-raised disabled:hover:text-text-disabled cursor-pointer transition-colors text-text-secondary"
+                            className="px-3 py-1.5 bg-[#0f0f12] border border-[#202024] rounded-md text-[#d4d4d8] hover:bg-[#141417] hover:text-white disabled:opacity-40 cursor-pointer transition-colors"
                           >
                             Prev
                           </button>
                           <button
+                            type="button"
                             onClick={() => setCurrentPage(p => Math.min(p + 1, totalPages))}
                             disabled={currentPage === totalPages}
-                            className="px-4 py-2 bg-bg-raised border border-border-default rounded hover:bg-bg-overlay hover:text-text-primary disabled:opacity-40 disabled:hover:bg-bg-raised disabled:hover:text-text-disabled cursor-pointer transition-colors text-text-secondary"
+                            className="px-3 py-1.5 bg-[#0f0f12] border border-[#202024] rounded-md text-[#d4d4d8] hover:bg-[#141417] hover:text-white disabled:opacity-40 cursor-pointer transition-colors"
                           >
                             Next
                           </button>
@@ -685,7 +595,6 @@ export default function Dashboard() {
                 )}
               </motion.div>
             )}
-
           </AnimatePresence>
         </div>
       </div>

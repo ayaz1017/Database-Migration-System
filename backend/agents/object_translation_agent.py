@@ -5,77 +5,28 @@ from typing import Any
 from backend.models import MigratableObject, TranslationResult
 from backend.services.llm_service import LLMService
 
-OBJECT_TRANSLATION_PROMPT = """
-You are an expert database migration engineer. Your task is to translate a database object (view, procedure, function, or trigger) from {source_dialect} to {target_dialect}.
+from backend.services.prompt_service import get_prompt
 
-Object Type: {object_type}
-Object Name: {object_name}
+# Retained as module constants for backward compatibility
+OBJECT_TRANSLATION_PROMPT = get_prompt(
+    "object_translation",
+    variables={
+        "source_dialect": "{source_dialect}",
+        "target_dialect": "{target_dialect}",
+        "object_type": "{object_type}",
+        "object_name": "{object_name}",
+        "source_definition": "{source_definition}",
+    },
+).text
 
-Source Definition:
-{source_definition}
-
-CRITICAL INSTRUCTIONS:
-1. Preserve the original logic exactly. Do NOT optimize, simplify, or shorten the code.
-2. Translate all syntax and control-flow constructs (e.g. loops, cursors, exception handling, dynamic SQL) to their closest equivalent in the target dialect.
-3. If the target is PostgreSQL and the object is a TRIGGER, you must generate TWO distinct statements:
-   - First, the trigger function: `CREATE OR REPLACE FUNCTION [func_name]() RETURNS trigger AS $$ ... $$ LANGUAGE plpgsql;`
-   - Second, the trigger itself: `CREATE TRIGGER [trigger_name] BEFORE/AFTER [event] ON [table] FOR EACH ROW EXECUTE FUNCTION [func_name]();`
-4. If you are uncertain about the exact equivalent of any construct (e.g. specific system functions, cursor behaviors, or complex exception handlers), you MUST insert a comment line starting with exactly "-- TRANSLATION_UNCERTAIN: [brief explanation of uncertainty]" on the line immediately preceding the code in question.
-5. If the target is MySQL and the source uses scrollable cursors (e.g. FETCH PRIOR, FETCH FIRST, FETCH LAST), note that MySQL only supports forward-only cursors. Insert a "-- TRANSLATION_UNCERTAIN: MySQL only supports forward-only cursors" comment and approximate as needed.
-6. If the source is Oracle:
-   - Convert DUAL table references to equivalent target syntax (or remove them if target doesn't need them).
-   - Convert DBMS_OUTPUT.PUT_LINE to equivalent logging (e.g. RAISE NOTICE in Postgres, PRINT in MSSQL).
-   - Convert ROWNUM logic to LIMIT / TOP / FETCH FIRST syntax.
-   - Decompose PACKAGE / PACKAGE BODY into individual functions/procedures prefixed with the package name.
-   - Translate Oracle EXCEPTION syntax to equivalent TRY/CATCH blocks or Postgres EXCEPTION blocks.
-   - Insert "-- TRANSLATION_UNCERTAIN: DUAL/DBMS_OUTPUT/EXCEPTION" comments if the translation is approximate.
-7. If the source is Oracle and the object is an INSTEAD OF trigger, insert a "-- TRANSLATION_UNCERTAIN: INSTEAD OF triggers require manual review on target" comment.
-8. If the source is PostgreSQL and the target is MySQL:
-   - Remove `AS $$`, `$$ LANGUAGE plpgsql;`, and `RETURNS trigger/void` clauses.
-   - Convert `:=` assignments to `SET var = value;`.
-   - Convert `::type` casts to `CAST(expr AS type)`.
-   - Move DECLARE variables inside the BEGIN block.
-   - Replace `RAISE NOTICE` with a comment or remove.
-   - Convert `EXCEPTION WHEN OTHERS THEN` to `DECLARE ... HANDLER FOR SQLEXCEPTION`.
-   - Replace `ELSIF` with `ELSEIF`.
-   - For triggers: merge the trigger function body into an inline `CREATE TRIGGER ... BEGIN ... END` block.
-   - Convert `TO_CHAR(date, 'YYYY-MM-DD')` to `DATE_FORMAT(date, '%Y-%m-%d')`.
-   - Convert `ILIKE` to `LIKE`.
-   - Convert `||` string concatenation to `CONCAT(...)`.
-9. Output ONLY the translated SQL/DDL statement(s). Do not include markdown blocks like ```sql or ``` or any explanations outside the code.
-"""
-
-ORACLE_TO_MYSQL_SYSTEM_PROMPT = """
-You are a SQL expert translating Oracle PL/SQL to MySQL. Follow these rules exactly:
-
-Object Type: {object_type}
-Object Name: {object_name}
-
-Source Definition:
-{source_definition}
-
-SYNTAX DIFFERENCES:
-- Oracle CREATE OR REPLACE PROCEDURE → MySQL DROP PROCEDURE IF EXISTS + CREATE PROCEDURE
-- Oracle IS/AS → MySQL BEGIN
-- Oracle END procedure_name → MySQL END
-- Oracle := → MySQL SET var =
-- Oracle DBMS_OUTPUT.PUT_LINE → MySQL SELECT (or remove if logging only)
-- Oracle EXCEPTION WHEN → MySQL DECLARE ... HANDLER
-- Oracle SYSDATE → MySQL NOW()
-- Oracle NVL(x,y) → MySQL IFNULL(x,y)
-- Oracle DECODE → MySQL CASE WHEN
-- Oracle ROWNUM → MySQL LIMIT
-- Oracle || (concat) → MySQL CONCAT()
-- Oracle TO_DATE → MySQL STR_TO_DATE
-- Oracle TO_CHAR → MySQL DATE_FORMAT or CAST(x AS CHAR)
-- Oracle DUAL table → MySQL FROM DUAL (MySQL supports DUAL) or remove FROM clause
-- Oracle sequences → MySQL AUTO_INCREMENT (remove sequence references)
-- Oracle PRAGMA → Remove (no MySQL equivalent)
-- Oracle %TYPE, %ROWTYPE → Replace with actual data types
-
-Return ONLY valid MySQL SQL. No explanations.
-Add DELIMITER $$ before and $$ DELIMITER after for procedures/triggers/functions.
-"""
+ORACLE_TO_MYSQL_SYSTEM_PROMPT = get_prompt(
+    "oracle_to_mysql_translation",
+    variables={
+        "object_type": "{object_type}",
+        "object_name": "{object_name}",
+        "source_definition": "{source_definition}",
+    },
+).text
 
 
 def parse_uncertain_lines(sql_text: str) -> list[dict[str, Any]]:
@@ -209,7 +160,7 @@ class ObjectTranslationAgent:
             # Strip schema.table -> table
             sql_text = re.sub(rf'\b{re.escape(schema)}\s*\.\s*', '', sql_text, flags=re.IGNORECASE)
 
-        # Strip remaining backticks for the target dialect
+        
         sql_text = self._strip_backticks(sql_text, target_dialect)
         return sql_text
 
@@ -1205,20 +1156,38 @@ END;""", True
         # Attempt LLM translation if available
         try:
             if source_dialect.lower() == "oracle" and target_dialect.lower() == "mysql":
-                prompt_template = ORACLE_TO_MYSQL_SYSTEM_PROMPT
+                rendered = get_prompt(
+                    "oracle_to_mysql_translation",
+                    variables={
+                        "object_type": view.object_type,
+                        "object_name": view.name,
+                        "source_definition": view.source_definition,
+                    },
+                )
             else:
-                prompt_template = OBJECT_TRANSLATION_PROMPT
+                rendered = get_prompt(
+                    "object_translation",
+                    variables={
+                        "source_dialect": source_dialect,
+                        "target_dialect": target_dialect,
+                        "object_type": view.object_type,
+                        "object_name": view.name,
+                        "source_definition": view.source_definition,
+                    },
+                )
 
-            prompt = prompt_template.format(
-                source_dialect=source_dialect,
-                target_dialect=target_dialect,
-                object_type=view.object_type,
-                object_name=view.name,
-                source_definition=view.source_definition,
-            )
             raw_res = await asyncio.wait_for(
-                self.llm_service.generate_response(prompt),
-                timeout=60.0
+                self.llm_service.generate_response(
+                    rendered.text,
+                    agent_name="ObjectTranslationAgent",
+                    task=f"translate_{view.object_type}",
+                    source_dialect=source_dialect,
+                    target_dialect=target_dialect,
+                    prompt_name=rendered.name,
+                    prompt_version=rendered.version,
+                    prompt_source=rendered.source,
+                ),
+                timeout=60.0,
             )
             llm_def = raw_res.replace("```sql", "").replace("```", "").strip()
             llm_def = self._strip_schema_prefixes(llm_def, target_dialect=target_dialect, source_database=source_database)
@@ -1330,20 +1299,37 @@ END;""", True
         # Attempt LLM translation if available
         try:
             if source_dialect.lower() == "oracle" and target_dialect.lower() == "mysql":
-                prompt_template = ORACLE_TO_MYSQL_SYSTEM_PROMPT
+                rendered = get_prompt(
+                    "oracle_to_mysql_translation",
+                    variables={
+                        "object_type": obj.object_type,
+                        "object_name": obj.name,
+                        "source_definition": obj.source_definition,
+                    },
+                )
             else:
-                prompt_template = OBJECT_TRANSLATION_PROMPT
+                rendered = get_prompt(
+                    "object_translation",
+                    variables={
+                        "source_dialect": source_dialect,
+                        "target_dialect": target_dialect,
+                        "object_type": obj.object_type,
+                        "object_name": obj.name,
+                        "source_definition": obj.source_definition,
+                    },
+                )
 
-            prompt = prompt_template.format(
-                source_dialect=source_dialect,
-                target_dialect=target_dialect,
-                object_type=obj.object_type,
-                object_name=obj.name,
-                source_definition=obj.source_definition,
-            )
             raw_res = await asyncio.wait_for(
-                self.llm_service.generate_response(prompt),
-                timeout=60.0
+                self.llm_service.generate_response(
+                    rendered.text,
+                    agent_name="ObjectTranslationAgent",
+                    task=f"translate_{obj.object_type}",
+                    source_dialect=source_dialect,
+                    target_dialect=target_dialect,
+                    prompt_name=rendered.name,
+                    prompt_version=rendered.version,
+                ),
+                timeout=60.0,
             )
             llm_def = raw_res.replace("```sql", "").replace("```", "").strip()
             llm_def = self._strip_schema_prefixes(llm_def, target_dialect=target_dialect, source_database=source_database)
@@ -1377,22 +1363,24 @@ END;""", True
     async def retry_translation_after_compile_error(
         self, obj_translation: dict[str, Any], target_dialect: str, compile_error: str, source_database: str = None
     ) -> TranslationResult:
-        prompt = f"""
-You previously translated a database object to {target_dialect}, but it failed to compile with the following error:
-{compile_error}
-
-Original Source Code:
-{obj_translation.get("source_definition", "")}
-
-Your Previous Translation:
-{obj_translation.get("translated_definition", "")}
-
-Please analyze the error and the original source code, and provide a corrected translation for {target_dialect} that resolves this error.
-Preserve the logic exactly. If you are uncertain, insert a comment "-- TRANSLATION_UNCERTAIN: [explanation]" immediately above the line in question.
-Output ONLY the corrected SQL code. Do not include markdown block formatting or explanation outside the SQL.
-"""
+        rendered = get_prompt(
+            "object_translation_retry",
+            variables={
+                "target_dialect": target_dialect,
+                "compile_error": compile_error,
+                "source_definition": obj_translation.get("source_definition", ""),
+                "translated_definition": obj_translation.get("translated_definition", ""),
+            },
+        )
         try:
-            result = await self.llm_service.generate_response(prompt)
+            result = await self.llm_service.generate_response(
+                rendered.text,
+                agent_name="ObjectTranslationAgent",
+                task="retry_compile_error",
+                target_dialect=target_dialect,
+                prompt_name=rendered.name,
+                prompt_version=rendered.version,
+            )
             corrected_sql = result.replace("```sql", "").replace("```", "").strip()
             corrected_sql = self._strip_schema_prefixes(corrected_sql, target_dialect=target_dialect, source_database=source_database)
             uncertain_lines = parse_uncertain_lines(corrected_sql)

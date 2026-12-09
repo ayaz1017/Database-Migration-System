@@ -1,7 +1,6 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
-import { motion } from 'framer-motion'
-import { GitCompare, ArrowLeft, CheckCircle2, AlertCircle, Clock, Database, Layers, ArrowUpRight, ArrowDownRight, Equal, Table } from 'lucide-react'
+import { GitCompare, ArrowLeft, CheckCircle2, AlertCircle, ArrowUpRight, ArrowDownRight, Equal, Table } from 'lucide-react'
 import apiClient from '../apiClient'
 import { API_BASE_URL } from '../config'
 import { formatRows } from '../utils/formatRows'
@@ -21,39 +20,28 @@ export default function MigrationCompare() {
   const [comparisonData, setComparisonData] = useState(null)
   const [loading, setLoading] = useState(false)
 
-  useEffect(() => {
-    fetchHistory()
-  }, [])
-
-  useEffect(() => {
-    if (jobIdA && jobIdB) {
-      fetchComparison(jobIdA, jobIdB)
-    }
-  }, [jobIdA, jobIdB])
-
-  const fetchHistory = async () => {
+  const fetchHistory = useCallback(async () => {
     try {
       const res = await apiClient.fetchWithAuth(`${API_BASE_URL}/api/migrations/history`)
       if (res.ok) {
         const data = await res.json()
         const list = Array.isArray(data) ? data : (data.items || [])
         setHistoryJobs(list)
-        
-        // Auto-select top 2 jobs if none passed
-        if (!jobIdA && !jobIdB && list.length >= 2) {
+
+        if (!initialJobA && !initialJobB && list.length >= 2) {
           setJobIdA(list[1].id)
           setJobIdB(list[0].id)
           setSearchParams({ jobA: list[1].id, jobB: list[0].id })
-        } else if (!jobIdA && list.length >= 1) {
+        } else if (!initialJobA && list.length >= 1) {
           setJobIdA(list[0].id)
         }
       }
     } catch (e) {
       console.error(e)
     }
-  }
+  }, [initialJobA, initialJobB, setSearchParams])
 
-  const fetchComparison = async (idA, idB) => {
+  const fetchComparison = useCallback(async (idA, idB) => {
     setLoading(true)
     try {
       const res = await apiClient.fetchWithAuth(`${API_BASE_URL}/api/migrations/compare`, {
@@ -68,12 +56,41 @@ export default function MigrationCompare() {
       } else {
         toast.error('Failed to fetch migration comparison data')
       }
-    } catch (e) {
+    } catch {
       toast.error('Error fetching comparison')
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    let isCancelled = false
+    const loadHistory = async () => {
+      await Promise.resolve()
+      if (!isCancelled) {
+        await fetchHistory()
+      }
+    }
+    loadHistory()
+    return () => {
+      isCancelled = true
+    }
+  }, [fetchHistory])
+
+  useEffect(() => {
+    if (!jobIdA || !jobIdB) return
+    let isCancelled = false
+    const loadComparison = async () => {
+      await Promise.resolve()
+      if (!isCancelled) {
+        await fetchComparison(jobIdA, jobIdB)
+      }
+    }
+    loadComparison()
+    return () => {
+      isCancelled = true
+    }
+  }, [jobIdA, jobIdB, fetchComparison])
 
   const handleSelectJobA = (id) => {
     setJobIdA(id)
@@ -88,50 +105,60 @@ export default function MigrationCompare() {
   const getStatusBadge = (status) => {
     const s = (status || '').toUpperCase()
     if (s.includes('SUCCESS') || s.includes('COMPLETED') || s === 'VERIFIED') {
-      return <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono text-[11px] font-bold">SUCCESS</span>
+      return (
+        <span className="px-2 py-0.5 rounded bg-[#10b981]/10 border border-[#10b981]/20 text-[#10b981] font-mono text-[10px]">
+          SUCCESS
+        </span>
+      )
     }
     if (s.includes('FAIL')) {
-      return <span className="px-2.5 py-0.5 rounded-full bg-red-500/10 border border-red-500/30 text-red-400 font-mono text-[11px] font-bold">FAILED</span>
+      return (
+        <span className="px-2 py-0.5 rounded bg-rose-500/10 border border-rose-500/20 text-rose-400 font-mono text-[10px]">
+          FAILED
+        </span>
+      )
     }
-    return <span className="px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 font-mono text-[11px] font-bold">{s}</span>
+    return (
+      <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-400 font-mono text-[10px]">
+        {s}
+      </span>
+    )
   }
 
   return (
-    <div className="p-8 max-w-[1600px] mx-auto w-full flex flex-col space-y-6 min-h-full">
-      {/* Top Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center space-x-4">
-          <button 
-            onClick={() => navigate('/app/history')}
-            className="w-10 h-10 flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 text-white transition-colors border border-white/10 cursor-pointer"
-            title="Back to Migration History"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center text-purple-400">
-                <GitCompare className="w-5 h-5" />
-              </div>
-              <h1 className="font-sans text-h1 font-bold text-text-primary tracking-tight">
-                Migration Job Comparison
-              </h1>
-            </div>
-            <p className="text-muted-slate text-sm mt-1 font-mono">
-              Side-by-side diff matrix comparing tables, row counts, performance, and checksum verification across migration runs.
-            </p>
-          </div>
+    <div className="max-w-6xl mx-auto px-6 py-8 w-full flex flex-col min-h-full selection:bg-zinc-800 selection:text-white">
+      {/* Header */}
+      <div className="flex items-start gap-3.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => navigate('/app/history')}
+          className="mt-0.5 h-8 w-8 rounded-md bg-[#111114] border border-[#222226] hover:bg-[#18181b] text-[#a1a1aa] hover:text-[#f4f4f5] flex items-center justify-center active:scale-[0.98] transition-all duration-150 shrink-0 cursor-pointer"
+          title="Back to Migration History"
+          aria-label="Back to Migration History"
+        >
+          <ArrowLeft className="w-4 h-4" />
+        </button>
+
+        <div>
+          <h1 className="font-sans text-2xl font-semibold tracking-[-0.02em] text-[#f4f4f5]">
+            Migration Job Comparison
+          </h1>
+          <p className="text-sm text-[#a1a1aa] mt-1">
+            Side-by-side diff matrix comparing tables, row counts, performance, and SHA-256 parity across migration runs.
+          </p>
         </div>
       </div>
 
-      {/* Selectors Bar */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 shrink-0 glass-panel rounded-2xl p-4">
+      {/* Selector Bar */}
+      <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border border-[#202024] rounded-lg bg-[#0c0c0e] shrink-0">
         <div>
-          <label className="text-xs font-mono text-gray-400 font-bold block mb-1">Job A (Baseline)</label>
+          <label className="block font-mono text-[11px] uppercase tracking-wider text-[#71717a] mb-1.5">
+            Job A (Baseline)
+          </label>
           <select
             value={jobIdA}
             onChange={(e) => handleSelectJobA(e.target.value)}
-            className="w-full bg-[#050508] border border-white/10 rounded-xl px-3 py-2 text-white font-mono text-xs focus:outline-none focus:border-purple-500"
+            className="h-9 w-full rounded-md bg-[#09090b] border border-[#222226] focus:border-[#52525b] px-3 text-xs font-mono text-[#f4f4f5] focus:outline-none focus-visible:outline-none cursor-pointer"
           >
             <option value="">-- Select Job A --</option>
             {historyJobs.map(j => (
@@ -143,11 +170,13 @@ export default function MigrationCompare() {
         </div>
 
         <div>
-          <label className="text-xs font-mono text-gray-400 font-bold block mb-1">Job B (Comparison)</label>
+          <label className="block font-mono text-[11px] uppercase tracking-wider text-[#71717a] mb-1.5">
+            Job B (Comparison)
+          </label>
           <select
             value={jobIdB}
             onChange={(e) => handleSelectJobB(e.target.value)}
-            className="w-full bg-[#050508] border border-white/10 rounded-xl px-3 py-2 text-white font-mono text-xs focus:outline-none focus:border-purple-500"
+            className="h-9 w-full rounded-md bg-[#09090b] border border-[#222226] focus:border-[#52525b] px-3 text-xs font-mono text-[#f4f4f5] focus:outline-none focus-visible:outline-none cursor-pointer"
           >
             <option value="">-- Select Job B --</option>
             {historyJobs.map(j => (
@@ -159,187 +188,190 @@ export default function MigrationCompare() {
         </div>
       </div>
 
+      {/* Comparison Body or Empty State */}
       {loading ? (
-        <div className="p-16 text-center text-gray-400 font-mono bg-white/[0.02] border border-white/5 rounded-2xl">
+        <div className="mt-6 border border-[#202024] rounded-lg bg-[#0c0c0e] py-20 px-6 text-center font-mono text-xs text-[#71717a]">
           Calculating side-by-side migration comparison diff...
         </div>
       ) : !comparisonData ? (
-        <div className="p-16 text-center border border-dashed border-white/10 rounded-2xl bg-white/[0.02] font-mono text-gray-400">
-          Select two migration jobs above to display comparison analysis.
+        <div className="mt-6 border border-dashed border-[#242429] rounded-lg bg-[#0b0b0d] py-20 px-6 flex flex-col items-center justify-center text-center">
+          <div className="w-10 h-10 rounded-md bg-[#111114] border border-[#222226] flex items-center justify-center text-[#a1a1aa] mb-3">
+            <GitCompare className="w-5 h-5" />
+          </div>
+          <p className="text-xs font-mono text-[#71717a]">
+            Select two migration jobs above to compare tables, row counts, and SHA-256 parity.
+          </p>
         </div>
       ) : (
-        <>
+        <div className="mt-6 space-y-6">
           {/* Side-by-Side Job Headers */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 shrink-0">
-            {/* Job A Card */}
-            <div className="glass-panel rounded-2xl p-5 relative">
-              <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-3">
-                <span className="text-xs font-mono text-purple-400 font-bold uppercase tracking-wider">Baseline — Job A</span>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="border border-[#202024] rounded-lg bg-[#0c0c0e] p-5">
+              <div className="flex items-center justify-between border-b border-[#1c1c20] pb-3 mb-3">
+                <span className="text-[11px] font-mono text-[#a1a1aa] uppercase tracking-wider">Baseline · Job A</span>
                 {getStatusBadge(comparisonData.job_a.status)}
               </div>
-              <h3 className="text-lg font-bold text-white font-mono">{comparisonData.job_a.id}</h3>
+              <h3 className="text-sm font-medium text-[#f4f4f5] font-mono">{comparisonData.job_a.id}</h3>
               <div className="grid grid-cols-2 gap-3 font-mono text-xs mt-3">
                 <div>
-                  <span className="text-gray-400 block">Tables:</span>
-                  <span className="text-white font-semibold">{comparisonData.job_a.tables_migrated || 0}</span>
+                  <span className="text-[#71717a] block">Tables</span>
+                  <span className="text-[#f4f4f5] tabular-nums">{comparisonData.job_a.tables_migrated || 0}</span>
                 </div>
                 <div>
-                  <span className="text-gray-400 block">Total Rows:</span>
-                  <span className="text-emerald-400 font-semibold">{formatRows(comparisonData.job_a.rows_migrated || 0)}</span>
+                  <span className="text-[#71717a] block">Total Rows</span>
+                  <span className="text-[#10b981] tabular-nums">{formatRows(comparisonData.job_a.rows_migrated || 0)}</span>
                 </div>
                 <div>
-                  <span className="text-gray-400 block">Duration:</span>
-                  <span className="text-white font-semibold">{comparisonData.job_a.duration || 'N/A'}</span>
+                  <span className="text-[#71717a] block">Duration</span>
+                  <span className="text-[#f4f4f5] tabular-nums">{comparisonData.job_a.duration || 'N/A'}</span>
                 </div>
                 <div>
-                  <span className="text-gray-400 block">Date:</span>
-                  <span className="text-white font-semibold">{comparisonData.job_a.timestamp?.slice(0, 10) || 'N/A'}</span>
+                  <span className="text-[#71717a] block">Date</span>
+                  <span className="text-[#f4f4f5] tabular-nums">{comparisonData.job_a.timestamp?.slice(0, 10) || 'N/A'}</span>
                 </div>
               </div>
             </div>
 
-            {/* Job B Card */}
-            <div className="glass-panel rounded-2xl p-5 relative">
-              <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-3">
-                <span className="text-xs font-mono text-emerald-400 font-bold uppercase tracking-wider">Comparison — Job B</span>
+            <div className="border border-[#202024] rounded-lg bg-[#0c0c0e] p-5">
+              <div className="flex items-center justify-between border-b border-[#1c1c20] pb-3 mb-3">
+                <span className="text-[11px] font-mono text-[#10b981] uppercase tracking-wider">Comparison · Job B</span>
                 {getStatusBadge(comparisonData.job_b.status)}
               </div>
-              <h3 className="text-lg font-bold text-white font-mono">{comparisonData.job_b.id}</h3>
+              <h3 className="text-sm font-medium text-[#f4f4f5] font-mono">{comparisonData.job_b.id}</h3>
               <div className="grid grid-cols-2 gap-3 font-mono text-xs mt-3">
                 <div>
-                  <span className="text-gray-400 block">Tables:</span>
-                  <span className="text-white font-semibold">{comparisonData.job_b.tables_migrated || 0}</span>
+                  <span className="text-[#71717a] block">Tables</span>
+                  <span className="text-[#f4f4f5] tabular-nums">{comparisonData.job_b.tables_migrated || 0}</span>
                 </div>
                 <div>
-                  <span className="text-gray-400 block">Total Rows:</span>
-                  <span className="text-emerald-400 font-semibold">{formatRows(comparisonData.job_b.rows_migrated || 0)}</span>
+                  <span className="text-[#71717a] block">Total Rows</span>
+                  <span className="text-[#10b981] tabular-nums">{formatRows(comparisonData.job_b.rows_migrated || 0)}</span>
                 </div>
                 <div>
-                  <span className="text-gray-400 block">Duration:</span>
-                  <span className="text-white font-semibold">{comparisonData.job_b.duration || 'N/A'}</span>
+                  <span className="text-[#71717a] block">Duration</span>
+                  <span className="text-[#f4f4f5] tabular-nums">{comparisonData.job_b.duration || 'N/A'}</span>
                 </div>
                 <div>
-                  <span className="text-gray-400 block">Date:</span>
-                  <span className="text-white font-semibold">{comparisonData.job_b.timestamp?.slice(0, 10) || 'N/A'}</span>
+                  <span className="text-[#71717a] block">Date</span>
+                  <span className="text-[#f4f4f5] tabular-nums">{comparisonData.job_b.timestamp?.slice(0, 10) || 'N/A'}</span>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Metric Summary Diff Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 shrink-0">
-            <div className="glass-panel rounded-2xl p-4 flex items-center justify-between">
+          {/* Metric Summary Diff Strip */}
+          <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#1c1c20] border border-[#202024] rounded-lg bg-[#0c0c0e]">
+            <div className="p-5 flex items-center justify-between gap-2">
               <div>
-                <span className="text-xs font-mono text-gray-400 uppercase">Rows Diff (B vs A)</span>
-                <div className="text-xl font-bold font-mono mt-1 text-white flex items-center">
+                <span className="text-[11px] font-mono text-[#71717a] uppercase">Rows Diff (B vs A)</span>
+                <div className="text-lg font-medium font-mono mt-1 text-[#f4f4f5] flex items-center tabular-nums">
                   {comparisonData.summary_diff.rows_diff > 0 ? (
-                    <span className="text-emerald-400 flex items-center">
-                      <ArrowUpRight className="w-5 h-5 mr-1" /> +{formatRows(comparisonData.summary_diff.rows_diff)}
+                    <span className="text-[#10b981] flex items-center">
+                      <ArrowUpRight className="w-4 h-4 mr-1" /> +{formatRows(comparisonData.summary_diff.rows_diff)}
                     </span>
                   ) : comparisonData.summary_diff.rows_diff < 0 ? (
-                    <span className="text-red-400 flex items-center">
-                      <ArrowDownRight className="w-5 h-5 mr-1" /> -{formatRows(Math.abs(comparisonData.summary_diff.rows_diff))}
+                    <span className="text-rose-400 flex items-center">
+                      <ArrowDownRight className="w-4 h-4 mr-1" /> -{formatRows(Math.abs(comparisonData.summary_diff.rows_diff))}
                     </span>
                   ) : (
-                    <span className="text-gray-300 flex items-center">
-                      <Equal className="w-5 h-5 mr-1" /> 0 (Identical)
+                    <span className="text-[#d4d4d8] flex items-center">
+                      <Equal className="w-4 h-4 mr-1" /> 0 (Identical)
                     </span>
                   )}
                 </div>
               </div>
-              <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-xs font-mono font-bold text-purple-300">
+              <span className="px-2 py-0.5 rounded bg-[#141417] border border-[#222226] text-xs font-mono text-[#e4e4e7]">
                 {comparisonData.summary_diff.rows_pct_change}% diff
               </span>
             </div>
 
-            <div className="glass-panel rounded-2xl p-4 flex items-center justify-between">
+            <div className="p-5 flex items-center justify-between gap-2">
               <div>
-                <span className="text-xs font-mono text-gray-400 uppercase">Tables Diff</span>
-                <div className="text-xl font-bold font-mono mt-1 text-white">
+                <span className="text-[11px] font-mono text-[#71717a] uppercase">Tables Diff</span>
+                <div className="text-lg font-medium font-mono mt-1 text-[#f4f4f5] tabular-nums">
                   {comparisonData.summary_diff.tables_diff >= 0 ? `+${comparisonData.summary_diff.tables_diff}` : comparisonData.summary_diff.tables_diff} tables
                 </div>
               </div>
-              <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-xs font-mono font-bold text-gray-300">
+              <span className="px-2 py-0.5 rounded bg-[#141417] border border-[#222226] text-xs font-mono text-[#a1a1aa]">
                 Tables Count
               </span>
             </div>
 
-            <div className="glass-panel rounded-2xl p-4 flex items-center justify-between">
-              <div>
-                <span className="text-xs font-mono text-gray-400 uppercase">Status Parity</span>
-                <div className="text-xl font-bold font-mono mt-1 text-white">
-                  {comparisonData.summary_diff.status_match ? (
-                    <span className="text-emerald-400 flex items-center">
-                      <CheckCircle2 className="w-5 h-5 mr-1.5" /> Matched
-                    </span>
-                  ) : (
-                    <span className="text-amber-400 flex items-center">
-                      <AlertCircle className="w-5 h-5 mr-1.5" /> Mismatched
-                    </span>
-                  )}
-                </div>
+            <div className="p-5">
+              <span className="text-[11px] font-mono text-[#71717a] uppercase">Status Parity</span>
+              <div className="text-lg font-medium font-mono mt-1">
+                {comparisonData.summary_diff.status_match ? (
+                  <span className="text-[#10b981] flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4" /> Matched
+                  </span>
+                ) : (
+                  <span className="text-amber-400 flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4" /> Mismatched
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Full Comparison Table Matrix */}
-          <div className="glass-panel rounded-2xl p-5">
-            <h3 className="text-base font-bold text-white font-mono mb-4 flex items-center">
-              <Table className="w-4 h-4 mr-2 text-purple-400" />
-              Per-Table Comparison Matrix ({comparisonData.matrix.length} Tables)
-            </h3>
+          {/* Per-Table Matrix */}
+          <div className="border border-[#202024] rounded-lg bg-[#0c0c0e] overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#1c1c20] flex items-center gap-2">
+              <Table className="w-4 h-4 text-[#a1a1aa]" />
+              <h3 className="text-sm font-medium text-[#f4f4f5]">
+                Per-Table Comparison Matrix ({comparisonData.matrix.length} Tables)
+              </h3>
+            </div>
 
             <div className="overflow-x-auto custom-scrollbar">
               <table className="w-full text-left font-mono text-xs">
                 <thead>
-                  <tr className="border-b border-white/10 text-gray-400 uppercase tracking-wider">
-                    <th className="pb-3 px-3">Table Name</th>
-                    <th className="pb-3 px-3">Job A Rows</th>
-                    <th className="pb-3 px-3">Job B Rows</th>
-                    <th className="pb-3 px-3">Difference</th>
-                    <th className="pb-3 px-3">% Change</th>
-                    <th className="pb-3 px-3">Checksum Integrity</th>
+                  <tr className="border-b border-[#1c1c20] bg-[#0b0b0d] text-[#71717a] uppercase text-[11px] tracking-wider">
+                    <th className="py-3 px-4 font-medium">Table Name</th>
+                    <th className="py-3 px-4 font-medium">Job A Rows</th>
+                    <th className="py-3 px-4 font-medium">Job B Rows</th>
+                    <th className="py-3 px-4 font-medium">Difference</th>
+                    <th className="py-3 px-4 font-medium">% Change</th>
+                    <th className="py-3 px-4 font-medium">Checksum Integrity</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/5">
+                <tbody className="divide-y divide-[#18181b]">
                   {comparisonData.matrix.map(row => (
-                    <tr key={row.table} className="hover:bg-white/[0.02] transition-colors">
-                      <td className="py-3.5 px-3 font-semibold text-white flex items-center">
-                        <Table className="w-3.5 h-3.5 mr-2 text-gray-400" />
-                        {row.table}
+                    <tr key={row.table} className="hover:bg-[#111114] transition-colors">
+                      <td className="py-3.5 px-4 font-medium text-[#f4f4f5]">{row.table}</td>
+                      <td className="py-3.5 px-4 text-[#d4d4d8] tabular-nums">
+                        {row.in_job_a ? formatRows(row.job_a_rows) : <span className="text-rose-400">N/A</span>}
                       </td>
-                      <td className="py-3.5 px-3 text-gray-300">
-                        {row.in_job_a ? formatRows(row.job_a_rows) : <span className="text-red-400">N/A</span>}
+                      <td className="py-3.5 px-4 text-[#d4d4d8] tabular-nums">
+                        {row.in_job_b ? formatRows(row.job_b_rows) : <span className="text-rose-400">N/A</span>}
                       </td>
-                      <td className="py-3.5 px-3 text-gray-300">
-                        {row.in_job_b ? formatRows(row.job_b_rows) : <span className="text-red-400">N/A</span>}
-                      </td>
-                      <td className="py-3.5 px-3 font-bold">
+                      <td className="py-3.5 px-4 tabular-nums">
                         {row.diff_rows > 0 ? (
-                          <span className="text-emerald-400">+{formatRows(row.diff_rows)}</span>
+                          <span className="text-[#10b981]">+{formatRows(row.diff_rows)}</span>
                         ) : row.diff_rows < 0 ? (
-                          <span className="text-red-400">-{formatRows(Math.abs(row.diff_rows))}</span>
+                          <span className="text-rose-400">-{formatRows(Math.abs(row.diff_rows))}</span>
                         ) : (
-                          <span className="text-gray-400">0</span>
+                          <span className="text-[#71717a]">0</span>
                         )}
                       </td>
-                      <td className="py-3.5 px-3">
-                        <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                          row.pct_diff > 0 ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30' :
-                          row.pct_diff < 0 ? 'bg-red-500/10 text-red-400 border border-red-500/30' :
-                          'bg-gray-500/10 text-gray-400 border border-gray-500/30'
+                      <td className="py-3.5 px-4">
+                        <span className={`px-2 py-0.5 rounded text-[11px] ${
+                          row.pct_diff > 0
+                            ? 'bg-[#10b981]/10 text-[#10b981] border border-[#10b981]/20'
+                            : row.pct_diff < 0
+                            ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                            : 'bg-[#141417] text-[#a1a1aa] border border-[#222226]'
                         }`}>
                           {row.pct_diff > 0 ? `+${row.pct_diff}%` : `${row.pct_diff}%`}
                         </span>
                       </td>
-                      <td className="py-3.5 px-3">
+                      <td className="py-3.5 px-4">
                         {row.checksum_match ? (
-                          <span className="text-emerald-400 flex items-center text-[11px]">
-                            <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Checksum Matched
+                          <span className="text-[#10b981] inline-flex items-center gap-1.5 text-[11px]">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Checksum Matched
                           </span>
                         ) : (
-                          <span className="text-amber-400 flex items-center text-[11px]">
-                            <AlertCircle className="w-3.5 h-3.5 mr-1" /> Checksum Changed
+                          <span className="text-amber-400 inline-flex items-center gap-1.5 text-[11px]">
+                            <AlertCircle className="w-3.5 h-3.5" /> Checksum Changed
                           </span>
                         )}
                       </td>
@@ -349,7 +381,7 @@ export default function MigrationCompare() {
               </table>
             </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   )

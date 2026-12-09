@@ -1,21 +1,6 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
-import { 
-  Database, ArrowRight, ShieldCheck, 
-  RefreshCw, Zap, ChevronRight,
-  Check, Copy, Code2, Cpu, Terminal, Play, Pause,
-  Lock, Layers, CheckCircle2, Server, BarChart3,
-  ExternalLink, Network, FileCode, CheckCircle, ArrowUpRight
-} from 'lucide-react'
-
-// --- Motion Presets ---
-const FADE_UP = { 
-  initial: { opacity: 0, y: 16 }, 
-  whileInView: { opacity: 1, y: 0 }, 
-  viewport: { once: true, margin: "-60px" },
-  transition: { duration: 0.45, ease: [0.16, 1, 0.3, 1] } 
-}
+import { Check, Copy, GitBranch, ShieldCheck, Zap } from 'lucide-react'
 
 const DIALECT_EXAMPLES = {
   'pg-mysql': {
@@ -37,15 +22,9 @@ CREATE TABLE user_sessions (
   metadata JSON NOT NULL,
   ip_address VARCHAR(45) DEFAULT NULL,
   created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6),
-  CONSTRAINT fk_user_sessions_user FOREIGN KEY (user_id) 
+  CONSTRAINT fk_user_sessions_user FOREIGN KEY (user_id)
     REFERENCES users(id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
-    notes: [
-      'Remapped UUID → VARCHAR(36) with deterministic format validation',
-      'Compiled JSONB → native MySQL JSON column type',
-      'Converted INET network type to VARCHAR(45) supporting IPv4/IPv6',
-      'Aligned TIMESTAMPTZ → DATETIME(6) with microsecond precision'
-    ]
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
   },
   'mssql-pg': {
     from: 'SQL Server 2022',
@@ -66,13 +45,7 @@ CREATE TABLE orders (
   is_settled BOOLEAN NOT NULL DEFAULT FALSE,
   order_date TIMESTAMP(3) NOT NULL,
   total_amount NUMERIC(19,4) NOT NULL
-);`,
-    notes: [
-      'Translated IDENTITY(1,1) → SQL:2008 standard GENERATED ALWAYS AS IDENTITY',
-      'Mapped T-SQL BIT → native PostgreSQL BOOLEAN',
-      'Preserved DATETIME2(3) precision as TIMESTAMP(3)',
-      'Converted MONEY → exact fixed-point NUMERIC(19,4)'
-    ]
+);`
   },
   'oracle-pg': {
     from: 'Oracle 21c',
@@ -93,13 +66,7 @@ CREATE TABLE employees (
   last_name VARCHAR(25) NOT NULL,
   salary NUMERIC(8,2),
   hire_date DATE DEFAULT CURRENT_DATE NOT NULL
-);`,
-    notes: [
-      'Mapped NUMBER(6,0) integers → PostgreSQL INT',
-      'Normalized Oracle VARCHAR2 → standard ANSI VARCHAR',
-      'Converted NUMBER(8,2) → NUMERIC(8,2) floating precision',
-      'Substituted SYSDATE → ANSI CURRENT_DATE standard'
-    ]
+);`
   },
   'mysql-pg': {
     from: 'MySQL 8.0',
@@ -121,820 +88,527 @@ CREATE TABLE inventory_items (
   attributes JSONB,
   last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
--- Generated trigger for ON UPDATE timestamp synchronization`,
-    notes: [
-      'Extracted inline MySQL ENUM → dedicated PostgreSQL ENUM type',
-      'Upgraded MySQL text JSON → binary indexed JSONB',
-      'Generated trigger procedure to replicate ON UPDATE timestamp behavior'
-    ]
+-- Generated trigger for ON UPDATE timestamp synchronization`
   }
+}
+
+const ARCHITECTURAL_PILLARS = [
+  {
+    icon: GitBranch,
+    title: 'AST Schema & FK Ordering',
+    body: 'Resolves dialect types and sequences foreign-key dependencies into a safe DAG before cutover.',
+  },
+  {
+    icon: Zap,
+    title: 'Indexed Keyset Streaming',
+    body: 'Queries primary-key ranges instead of slow OFFSET paging to sustain 30k+ rows/sec with zero source locks.',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Resumable SHA-256 Parity',
+    body: 'Checkpoints commit offsets continuously and validates byte-level table hashes after transfer.',
+  },
+]
+
+const BENCHMARK_ROWS = [
+  {
+    pair: 'MySQL 8 → PostgreSQL 16',
+    rows: '200,000 rows',
+    mode: 'pgloader (WSL native)',
+    rate: 27397,
+    rateLabel: '27,397 rows/sec',
+    elapsed: '7.3 sec',
+  },
+  {
+    pair: 'SQL Server → PostgreSQL 16',
+    rows: '200,000 rows',
+    mode: 'pgloader (WSL native)',
+    rate: 24540,
+    rateLabel: '24,540 rows/sec',
+    elapsed: '8.1 sec',
+  },
+  {
+    pair: 'SQL Server → MySQL 8.0',
+    rows: '200,000 rows',
+    mode: 'Keyset Streaming (Parallel)',
+    rate: 10800,
+    rateLabel: '10,800 rows/sec',
+    elapsed: '18.5 sec',
+  },
+  {
+    pair: 'PostgreSQL → MySQL 8.0',
+    rows: '1,000,000 rows',
+    mode: 'Keyset Streaming (Parallel)',
+    rate: 34200,
+    rateLabel: '34,200 rows/sec',
+    elapsed: '29.2 sec',
+  },
+]
+
+const MAX_THROUGHPUT = Math.max(...BENCHMARK_ROWS.map((r) => r.rate))
+
+const SQL_KEYWORDS = new Set([
+  'CREATE', 'TABLE', 'TYPE', 'AS', 'PRIMARY', 'KEY', 'DEFAULT', 'REFERENCES',
+  'ON', 'DELETE', 'CASCADE', 'NOT', 'NULL', 'CONSTRAINT', 'FOREIGN', 'GENERATED',
+  'ALWAYS', 'IDENTITY', 'BY', 'UPDATE', 'ENGINE', 'CHARSET', 'FALSE', 'TRUE',
+])
+
+const SQL_TYPES = new Set([
+  'UUID', 'BIGINT', 'JSONB', 'JSON', 'INET', 'TIMESTAMPTZ', 'VARCHAR', 'VARCHAR2',
+  'DATETIME', 'DATETIME2', 'INT', 'UNIQUEIDENTIFIER', 'BIT', 'MONEY', 'BOOLEAN',
+  'TIMESTAMP', 'NUMERIC', 'NUMBER', 'DATE', 'ENUM', 'InnoDB', 'utf8mb4',
+])
+
+function highlightSqlLine(line) {
+  const trimmed = line.trimStart()
+  if (trimmed.startsWith('--')) {
+    return <span className="text-[#52525b]">{line}</span>
+  }
+
+  const tokenRegex = /('[^']*'|\b[A-Za-z_][A-Za-z0-9_]*\b|\s+|[^\sA-Za-z_']+)/g
+  const tokens = line.match(tokenRegex) || [line]
+
+  return tokens.map((token, idx) => {
+    if (token.startsWith("'") && token.endsWith("'")) {
+      return (
+        <span key={idx} className="text-emerald-400/90">
+          {token}
+        </span>
+      )
+    }
+    const upper = token.toUpperCase()
+    if (SQL_KEYWORDS.has(upper)) {
+      return (
+        <span key={idx} className="text-[#f4f4f5] font-medium">
+          {token}
+        </span>
+      )
+    }
+    if (SQL_TYPES.has(upper) || SQL_TYPES.has(token)) {
+      return (
+        <span key={idx} className="text-sky-300/90">
+          {token}
+        </span>
+      )
+    }
+    if (/^\d+$/.test(token)) {
+      return (
+        <span key={idx} className="text-amber-200/80">
+          {token}
+        </span>
+      )
+    }
+    return (
+      <span key={idx} className="text-[#a1a1aa]">
+        {token}
+      </span>
+    )
+  })
+}
+
+function CodePane({ code }) {
+  const lines = code.split('\n')
+  return (
+    <div className="p-4 sm:p-5 font-mono text-xs leading-6 overflow-x-auto">
+      <div className="min-w-max">
+        {lines.map((line, i) => (
+          <div
+            key={i}
+            className="flex hover:bg-white/[0.02] px-2 -mx-2 rounded-sm transition-colors duration-150"
+          >
+            <span className="select-none text-[#3f3f46] pr-4 text-right w-8 shrink-0 tabular-nums">
+              {String(i + 1).padStart(2, '0')}
+            </span>
+            <span className="whitespace-pre">{highlightSqlLine(line)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function VerticalPipelineConnector({ delay = '0s' }) {
+  return (
+    <div className="pl-5" aria-hidden="true">
+      <svg width="2" height="18" viewBox="0 0 2 18" className="block overflow-visible">
+        <path d="M1 0 V18" stroke="#27272a" strokeWidth="1.5" fill="none" />
+        <path
+          d="M1 0 V18"
+          stroke="#10b981"
+          strokeWidth="1.5"
+          fill="none"
+          className="flux-stream-path"
+          style={{ animationDelay: delay }}
+        />
+      </svg>
+    </div>
+  )
 }
 
 export default function Landing() {
   const [activeDialect, setActiveDialect] = useState('pg-mysql')
-  const [activeWorkbenchTab, setActiveWorkbenchTab] = useState('stream')
-  const [copiedCli, setCopiedCli] = useState(false)
-  const [simulating, setSimulating] = useState(true)
-  const [simulatedProgress, setSimulatedProgress] = useState(78)
-  const [simulatedRows, setSimulatedRows] = useState(184291044)
+  const [copiedTarget, setCopiedTarget] = useState(false)
+  const [benchmarksVisible, setBenchmarksVisible] = useState(() => typeof IntersectionObserver === 'undefined')
+  const benchmarksRef = useRef(null)
+  const currentExample = DIALECT_EXAMPLES[activeDialect]
 
   useEffect(() => {
-    if (!simulating) return
-    const interval = setInterval(() => {
-      setSimulatedProgress(p => (p >= 99 ? 74 : p + 1))
-      setSimulatedRows(r => r + 34200)
-    }, 1200)
-    return () => clearInterval(interval)
-  }, [simulating])
+    if (benchmarksVisible || !benchmarksRef.current || typeof IntersectionObserver === 'undefined') {
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setBenchmarksVisible(true)
+          observer.disconnect()
+        }
+      },
+      { threshold: 0.25 }
+    )
+    observer.observe(benchmarksRef.current)
+    return () => observer.disconnect()
+  }, [benchmarksVisible])
 
-  const copyCliCommand = () => {
-    navigator.clipboard.writeText('npx @fluxline/cli verify --source "postgres://..." --target "mysql://..."')
-    setCopiedCli(true)
-    setTimeout(() => setCopiedCli(false), 2000)
+  const handleCopyTarget = async () => {
+    try {
+      await navigator.clipboard.writeText(currentExample.targetCode)
+      setCopiedTarget(true)
+      setTimeout(() => setCopiedTarget(false), 1800)
+    } catch {
+      setCopiedTarget(false)
+    }
+  }
+
+  const handleSpotlightMove = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    e.currentTarget.style.setProperty('--mouse-x', `${e.clientX - rect.left}px`)
+    e.currentTarget.style.setProperty('--mouse-y', `${e.clientY - rect.top}px`)
   }
 
   return (
-    <div className="w-full flex flex-col font-sans selection:bg-indigo-500/30 selection:text-white pb-24 text-zinc-200">
-      
-      {/* ================= HERO SECTION ================= */}
-      <section className="relative pt-20 pb-16 md:pt-32 md:pb-24 px-6 overflow-hidden">
-        <div className="max-w-5xl mx-auto relative z-10 flex flex-col items-center text-center">
-          
-          {/* Engineering Release Pill */}
-          <motion.div 
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4 }}
-            className="mb-6 inline-flex items-center space-x-2.5 px-3.5 py-1.5 rounded-full bg-zinc-900/90 border border-zinc-800 text-xs font-mono text-zinc-300 shadow-sm"
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-            <span className="text-zinc-200 font-semibold">Engine v2.4</span>
-            <span className="text-zinc-500">Keyset streaming and Oracle 21c support</span>
-          </motion.div>
+    <div className="w-full bg-[#09090b] text-[#f4f4f5] font-sans overflow-x-hidden">
+      {/* Main Architectural Frame */}
+      <div className="max-w-6xl mx-auto border-x border-[#18181b] pt-16">
 
-          {/* Master Headline */}
-          <motion.h1 
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
-            className="font-sans text-[34px] sm:text-[44px] md:text-[50px] font-bold text-white tracking-tight leading-[1.14] mb-6 max-w-4xl"
-          >
-            Parallel keyset streaming and compiled AST schema translation for database cutovers.
-          </motion.h1>
-
-          {/* Subtitle */}
-          <motion.p 
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
-            className="font-sans text-base md:text-lg text-zinc-400 max-w-2xl mb-8 leading-relaxed"
-          >
-            Compile DDL across PostgreSQL, MySQL, SQL Server, and Oracle. Stream large datasets with deterministic keyset chunking, automated foreign key DAG sequencing, and SHA-256 parity verification.
-          </motion.p>
-
-          {/* CTAs */}
-          <motion.div 
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.15, ease: [0.16, 1, 0.3, 1] }}
-            className="flex flex-col sm:flex-row items-center gap-3.5 w-full sm:w-auto"
-          >
-            <Link 
-              to="/app/new" 
-              className="w-full sm:w-auto px-6 py-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white font-sans text-sm font-semibold transition-all shadow-sm flex items-center justify-center space-x-2"
+        {/* ================= BLOCK 2: ASYMMETRIC SPLIT HERO ================= */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center py-20 px-6 lg:px-10 border-b border-[#18181b] overflow-x-hidden">
+          {/* Left Column: Copy & CTAs */}
+          <div className="lg:col-span-6 text-left">
+            <div
+              className="flux-enter font-mono text-[11px] tracking-[0.08em] uppercase text-[#71717a] mb-4"
+              style={{ animationDelay: '0ms' }}
             >
-              <span>Start New Migration</span>
-            </Link>
-            <Link 
-              to="/sandbox" 
-              className="w-full sm:w-auto px-6 py-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 font-sans text-sm font-medium border border-zinc-800 transition-all flex items-center justify-center space-x-2 shadow-sm"
+              CROSS-DIALECT MIGRATION ENGINE
+            </div>
+
+            <h1
+              className="flux-enter font-sans text-4xl lg:text-5xl font-semibold tracking-[-0.03em] leading-[1.08] text-[#f4f4f5]"
+              style={{ animationDelay: '60ms' }}
             >
-              <Code2 className="w-4 h-4 text-zinc-400" />
-              <span>Open DDL Sandbox</span>
-            </Link>
-          </motion.div>
+              Deterministic SQL migrations without table locks.
+            </h1>
 
-          {/* Trust Specs Strip */}
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.3, duration: 0.6 }}
-            className="mt-10 flex flex-wrap justify-center items-center gap-6 text-xs text-zinc-400 border-t border-zinc-800/80 pt-6 max-w-3xl font-mono"
-          >
-            <div className="flex items-center space-x-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Compiled AST Translation</span>
-            </div>
-            <div className="flex items-center space-x-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Keyset Index Streaming (35k+ rows/s)</span>
-            </div>
-            <div className="flex items-center space-x-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Byte-for-Byte SHA256 Verification</span>
-            </div>
-          </motion.div>
+            <p
+              className="flux-enter mt-4 font-sans text-base text-[#a1a1aa] leading-relaxed max-w-lg"
+              style={{ animationDelay: '120ms' }}
+            >
+              Compile DDL via AST and stream millions of rows across relational engines with SHA-256 parity.
+            </p>
 
-          {/* ================= INTERACTIVE WORKBENCH TELEMETRY ================= */}
-          <motion.div 
-            initial={{ opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            className="mt-12 w-full text-left"
-          >
-            <div className="w-full rounded-xl border border-zinc-800 bg-[#101014] shadow-2xl overflow-hidden ring-1 ring-white/[0.04]">
-              
-              {/* Workbench Header & Tabs */}
-              <div className="border-b border-zinc-800 flex flex-wrap items-center justify-between px-4 py-2.5 bg-zinc-900/60 gap-3">
-                
-                {/* Tabs */}
-                <div className="flex items-center space-x-1">
-                  <button
-                    onClick={() => setActiveWorkbenchTab('stream')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-mono font-medium transition-all flex items-center space-x-2 ${
-                      activeWorkbenchTab === 'stream' 
-                        ? 'bg-zinc-800 text-white shadow-sm border border-zinc-700' 
-                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40'
-                    }`}
-                  >
-                    <Zap className="w-3.5 h-3.5 text-indigo-400" />
-                    <span>Live Keyset Stream</span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveWorkbenchTab('schema')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-mono font-medium transition-all flex items-center space-x-2 ${
-                      activeWorkbenchTab === 'schema' 
-                        ? 'bg-zinc-800 text-white shadow-sm border border-zinc-700' 
-                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40'
-                    }`}
-                  >
-                    <Code2 className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>AST Schema Diff</span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveWorkbenchTab('parity')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-mono font-medium transition-all flex items-center space-x-2 ${
-                      activeWorkbenchTab === 'parity' 
-                        ? 'bg-zinc-800 text-white shadow-sm border border-zinc-700' 
-                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40'
-                    }`}
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5 text-sky-400" />
-                    <span>Parity & Checksum Matrix</span>
-                  </button>
-                </div>
-
-                {/* Right Status / Control */}
-                <div className="flex items-center space-x-2.5">
-                  <div className="hidden sm:flex items-center space-x-2 text-[11px] font-mono">
-                    <span className="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                      <span>CDC replication active</span>
-                    </span>
-                    <span className="px-2.5 py-1 rounded bg-zinc-950/80 border border-zinc-800 text-zinc-400">
-                      2.1ms stream lag
-                    </span>
-                  </div>
-
-                  <button 
-                    onClick={() => setSimulating(!simulating)} 
-                    className="text-xs font-mono text-zinc-300 hover:text-white flex items-center space-x-1 bg-zinc-800/80 hover:bg-zinc-700 px-2.5 py-1 rounded border border-zinc-700/60 transition-colors cursor-pointer"
-                  >
-                    {simulating ? <Pause className="w-3 h-3 text-amber-400" /> : <Play className="w-3 h-3 text-emerald-400" />}
-                    <span>{simulating ? 'Pause' : 'Resume'}</span>
-                  </button>
-                </div>
+            <div className="flux-enter" style={{ animationDelay: '180ms' }}>
+              <div className="mt-7 flex flex-wrap items-center gap-3">
+                <Link
+                  to="/app/new"
+                  className="px-4 py-2 rounded-md bg-[#ffffff] text-[#09090b] hover:bg-[#e4e4e7] active:scale-[0.98] font-sans text-sm font-medium transition-all duration-150"
+                >
+                  Start Migration
+                </Link>
+                <Link
+                  to="/sandbox"
+                  className="px-4 py-2 rounded-md bg-[#141417] text-[#e4e4e7] hover:text-white border border-[#27272a] hover:border-[#32323a] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] active:scale-[0.98] font-sans text-sm font-medium transition-all duration-150"
+                >
+                  Open SQL Lab
+                </Link>
               </div>
 
-              {/* Workbench Tab Content */}
-              <div className="p-5 md:p-6">
-                
-                {/* TAB 1: LIVE STREAM ENGINE */}
-                {activeWorkbenchTab === 'stream' && (
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                    
-                    <div className="lg:col-span-2 space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-                        <div>
-                          <div className="flex items-center space-x-2">
-                            <span className="text-white font-semibold text-sm">Enterprise Core Cluster Migration</span>
-                            <span className="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300 text-[10px] font-mono">JOB-8941</span>
-                          </div>
-                          <p className="text-zinc-400 text-xs mt-0.5">PostgreSQL 16 (Primary us-east-1) to MySQL 8.0 (Aurora Multi-AZ)</p>
-                        </div>
-                        <span className="text-emerald-400 font-mono text-xs font-medium bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                          {simulating ? 'Streaming (8 Keyset Workers)' : 'Paused'}
-                        </span>
-                      </div>
-
-                      {/* Progress Bar & Rate Stats */}
-                      <div className="p-4 rounded-lg bg-zinc-950/70 border border-zinc-800 space-y-2.5">
-                        <div className="flex justify-between items-center text-xs font-mono">
-                          <span className="text-zinc-400">Total Rows Processed</span>
-                          <span className="text-zinc-100 font-semibold">{simulatedProgress}% ({simulatedRows.toLocaleString()} / 236,000,000)</span>
-                        </div>
-                        <div className="w-full h-2 rounded-full bg-zinc-800 overflow-hidden relative">
-                          <motion.div 
-                            className="h-full bg-indigo-500 rounded-full" 
-                            animate={{ width: `${simulatedProgress}%` }}
-                            transition={{ duration: 0.4 }}
-                          />
-                        </div>
-                        <div className="flex justify-between items-center text-[11px] text-zinc-400 font-mono pt-1">
-                          <span>Throughput: 34,200 rows/sec</span>
-                          <span>Est. Remaining: 1m 48s</span>
-                          <span>Failed Chunks: 0</span>
-                        </div>
-                      </div>
-
-                      {/* Active Tables Queue Grid */}
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
-                        <div className="p-2.5 rounded bg-zinc-900/60 border border-zinc-800">
-                          <div className="text-zinc-400 text-[10px]">orders</div>
-                          <div className="text-emerald-400 font-semibold text-xs mt-0.5">✓ 100% (45M rows)</div>
-                        </div>
-                        <div className="p-2.5 rounded bg-zinc-900/60 border border-zinc-800">
-                          <div className="text-zinc-400 text-[10px]">order_items</div>
-                          <div className="text-indigo-400 font-semibold text-xs mt-0.5">● 88% (120M rows)</div>
-                        </div>
-                        <div className="p-2.5 rounded bg-zinc-900/60 border border-zinc-800">
-                          <div className="text-zinc-400 text-[10px]">users</div>
-                          <div className="text-emerald-400 font-semibold text-xs mt-0.5">✓ 100% (14M rows)</div>
-                        </div>
-                        <div className="p-2.5 rounded bg-zinc-900/60 border border-zinc-800">
-                          <div className="text-zinc-400 text-[10px]">audit_logs</div>
-                          <div className="text-zinc-500 font-semibold text-xs mt-0.5">Queued</div>
-                        </div>
-                      </div>
-
-                      {/* Live Audit Log Feed */}
-                      <div className="p-3.5 rounded-lg bg-zinc-950/80 border border-zinc-800 space-y-1.5 font-mono text-xs text-zinc-300">
-                        <div className="text-zinc-500 text-[10px] uppercase font-bold tracking-wider mb-1">EXECUTION EVENT STREAM</div>
-                        <div className="flex items-center space-x-2 text-emerald-400">
-                          <Check className="w-3 h-3 shrink-0" />
-                          <span>[10:42:01] Schema AST validated: 0 foreign key circularity locks detected</span>
-                        </div>
-                        <div className="flex items-center space-x-2 text-indigo-300">
-                          <RefreshCw className="w-3 h-3 shrink-0 animate-spin" />
-                          <span>[10:42:04] Keyset worker #4 flushed chunk range [98,400,000 .. 99,200,000]</span>
-                        </div>
-                        <div className="flex items-center space-x-2 text-zinc-400">
-                          <ShieldCheck className="w-3 h-3 shrink-0 text-emerald-400" />
-                          <span>[10:42:06] SHA256 checksum matched on table `users` (14,102,400 rows verified)</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Stream Telemetry Sidebar */}
-                    <div className="space-y-3 flex flex-col justify-between">
-                      {/* Metric Card: Throughput */}
-                      <div className="p-3.5 rounded-lg bg-zinc-950/60 border border-zinc-800">
-                        <span className="text-zinc-400 text-xs block mb-1">Data throughput</span>
-                        <div className="text-xl font-mono font-bold text-white flex items-baseline justify-between">
-                          <span>42.8 MB/s</span>
-                          <span className="text-xs text-zinc-400 font-normal font-sans">Native keyset</span>
-                        </div>
-                      </div>
-
-                      {/* Audit Pass Card: Checksum Parity */}
-                      <div className="p-3.5 rounded-lg bg-emerald-950/20 border border-emerald-500/30 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs text-zinc-200 font-medium">Checksum parity</span>
-                          <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center space-x-1">
-                            <Check className="w-3 h-3" />
-                            <span>SHA-256 PASS</span>
-                          </span>
-                        </div>
-                        <div className="text-xs text-zinc-400 font-mono">
-                          0 hash mismatches across 184.2M rows
-                        </div>
-                      </div>
-
-                      <div className="p-3.5 rounded-lg bg-zinc-900/50 border border-zinc-800">
-                        <span className="text-zinc-300 text-xs font-medium block mb-1">Transactional safety</span>
-                        <p className="text-xs text-zinc-400 leading-relaxed">
-                          Keyset offsets checkpointed every 50ms. If a target network packet drops, the engine resumes without key collision.
-                        </p>
-                      </div>
-                    </div>
-
-                  </div>
-                )}
-
-                {/* TAB 2: AST SCHEMA DIFF */}
-                {activeWorkbenchTab === 'schema' && (
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between text-xs font-mono text-zinc-400 pb-2 border-b border-zinc-800">
-                      <span className="text-indigo-400">Source: PostgreSQL DDL</span>
-                      <span className="text-emerald-400">Target: Compiled MySQL 8.0 DDL</span>
-                    </div>
-
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 font-mono text-xs">
-                      <div className="p-3.5 bg-zinc-950 rounded-lg border border-zinc-800 text-zinc-300 overflow-x-auto">
-                        <pre className="leading-relaxed">{DIALECT_EXAMPLES['pg-mysql'].sourceCode}</pre>
-                      </div>
-                      <div className="p-3.5 bg-zinc-950 rounded-lg border border-zinc-800 text-emerald-300/90 overflow-x-auto">
-                        <pre className="leading-relaxed">{DIALECT_EXAMPLES['pg-mysql'].targetCode}</pre>
-                      </div>
-                    </div>
-
-                    <div className="p-3 bg-zinc-900/60 rounded-lg border border-zinc-800 text-xs text-zinc-400 flex flex-wrap gap-4">
-                      <span className="text-zinc-200 font-semibold font-mono">AST Transformations:</span>
-                      <span>• UUID → VARCHAR(36)</span>
-                      <span>• JSONB → JSON</span>
-                      <span>• INET → VARCHAR(45)</span>
-                      <span>• TIMESTAMPTZ → DATETIME(6)</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* TAB 3: PARITY & CHECKSUM MATRIX */}
-                {activeWorkbenchTab === 'parity' && (
-                  <div className="space-y-3 font-mono text-xs">
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="border-b border-zinc-800 text-zinc-400 text-[11px]">
-                            <th className="pb-2 font-medium">Table Name</th>
-                            <th className="pb-2 font-medium">Source Count</th>
-                            <th className="pb-2 font-medium">Target Count</th>
-                            <th className="pb-2 font-medium">Row Parity</th>
-                            <th className="pb-2 font-medium">SHA-256 Checksum</th>
-                            <th className="pb-2 font-medium text-right">Status</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-zinc-800/60 text-zinc-300">
-                          <tr>
-                            <td className="py-2.5 font-semibold text-white">orders</td>
-                            <td className="py-2.5">45,120,891</td>
-                            <td className="py-2.5">45,120,891</td>
-                            <td className="py-2.5 text-emerald-400">100.00%</td>
-                            <td className="py-2.5 text-zinc-400">e8f4...3a19</td>
-                            <td className="py-2.5 text-right text-emerald-400 font-semibold">VERIFIED</td>
-                          </tr>
-                          <tr>
-                            <td className="py-2.5 font-semibold text-white">order_items</td>
-                            <td className="py-2.5">120,402,110</td>
-                            <td className="py-2.5">105,953,856</td>
-                            <td className="py-2.5 text-indigo-400">88.00%</td>
-                            <td className="py-2.5 text-zinc-400">streaming...</td>
-                            <td className="py-2.5 text-right text-indigo-400 font-semibold">IN PROGRESS</td>
-                          </tr>
-                          <tr>
-                            <td className="py-2.5 font-semibold text-white">users</td>
-                            <td className="py-2.5">14,102,400</td>
-                            <td className="py-2.5">14,102,400</td>
-                            <td className="py-2.5 text-emerald-400">100.00%</td>
-                            <td className="py-2.5 text-zinc-400">9c1b...77f2</td>
-                            <td className="py-2.5 text-right text-emerald-400 font-semibold">VERIFIED</td>
-                          </tr>
-                          <tr>
-                            <td className="py-2.5 font-semibold text-white">audit_logs</td>
-                            <td className="py-2.5">56,365,643</td>
-                            <td className="py-2.5">0</td>
-                            <td className="py-2.5 text-zinc-500">0.00%</td>
-                            <td className="py-2.5 text-zinc-500">pending</td>
-                            <td className="py-2.5 text-right text-zinc-500">QUEUED</td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-
+              <div className="mt-8 flex flex-wrap items-center gap-x-3 gap-y-2 font-mono text-xs text-[#71717a]">
+                <span>PostgreSQL</span>
+                <span className="text-[#3f3f46]">·</span>
+                <span>MySQL 8.0</span>
+                <span className="text-[#3f3f46]">·</span>
+                <span>SQL Server</span>
+                <span className="text-[#3f3f46]">·</span>
+                <span>Oracle 21c</span>
               </div>
             </div>
-          </motion.div>
+          </div>
 
-        </div>
-      </section>
+          {/* Right Column: Technical Pipeline Visual */}
+          <div className="lg:col-span-6 flux-enter" style={{ animationDelay: '220ms' }}>
+            <div className="relative rounded-lg border border-[#222226] bg-[#0f0f12] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] overflow-hidden">
+              {/* Subtle Dot Grid Backdrop */}
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 pointer-events-none opacity-65"
+                style={{
+                  backgroundImage: 'radial-gradient(#232328 1px, transparent 1px)',
+                  backgroundSize: '16px 16px',
+                }}
+              />
 
+              <div className="relative z-10">
+                {/* Clean Panel Top Bar */}
+                <div className="flex items-center justify-between pb-3.5 mb-4 border-b border-[#202024]">
+                  <span className="font-mono text-[11px] tracking-[0.06em] text-[#71717a]">
+                    PIPELINE PREVIEW
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#10b981]/10 border border-[#10b981]/25 font-mono text-[10px] text-[#10b981]">
+                    <span className="relative flex h-1.5 w-1.5">
+                      <span className="absolute inline-flex h-full w-full rounded-full bg-[#10b981] flux-ping-emerald" />
+                      <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#10b981]" />
+                    </span>
+                    <span>SHA-256 VERIFIED</span>
+                  </span>
+                </div>
 
-      {/* ================= SUPPORTED DIALECT MATRIX ================= */}
-      <section className="py-16 border-y border-zinc-800/80 bg-zinc-950/40">
-        <div className="max-w-6xl mx-auto px-6">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-10">
+                {/* 3-Step Vertical Node Flow */}
+                <div className="flex flex-col">
+                  {/* Node 1 */}
+                  <div className="rounded-md border border-[#202024] hover:border-[#32323a] transition-colors duration-150 bg-[#09090b]/95 px-4 py-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#71717a]" />
+                        <span className="text-xs font-medium text-[#f4f4f5]">Source Schema</span>
+                        <span className="font-mono text-[11px] text-[#71717a]">PostgreSQL 16</span>
+                      </div>
+                      <span className="font-mono text-[11px] text-[#a1a1aa]">
+                        AST Parsed · 0 FK cycles
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Animated Connector 1 -> 2 */}
+                  <VerticalPipelineConnector delay="0s" />
+
+                  {/* Node 2 */}
+                  <div className="rounded-md border border-[#27272a] hover:border-[#32323a] transition-colors duration-150 bg-[#09090b]/95 px-4 py-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#10b981]" />
+                        <span className="text-xs font-medium text-[#f4f4f5]">Keyset Stream</span>
+                        <span className="font-mono text-[11px] text-[#71717a]">8 parallel workers</span>
+                      </div>
+                      <span className="font-mono text-[11px] text-[#f4f4f5] tabular-nums">
+                        34,200 rows/sec
+                      </span>
+                    </div>
+                    <div className="mt-2.5 h-1 w-full rounded-full bg-[#18181c] overflow-hidden">
+                      <div className="h-full w-[84%] rounded-full bg-[#10b981] relative overflow-hidden">
+                        <div className="absolute inset-y-0 w-1/2 flux-bar-shimmer" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Animated Connector 2 -> 3 */}
+                  <VerticalPipelineConnector delay="0.9s" />
+
+                  {/* Node 3 */}
+                  <div className="rounded-md border border-[#202024] hover:border-[#32323a] transition-colors duration-150 bg-[#09090b]/95 px-4 py-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#10b981]" />
+                        <span className="text-xs font-medium text-[#f4f4f5]">Target Commit</span>
+                        <span className="font-mono text-[11px] text-[#71717a]">MySQL 8.0</span>
+                      </div>
+                      <span className="font-mono text-[11px] text-[#10b981] tabular-nums">
+                        100% hash parity
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ================= BLOCK 3: INTERACTIVE AST DDL DIFF ================= */}
+        <section className="py-16 px-6 lg:px-10 overflow-x-hidden">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-6">
             <div>
-              <span className="text-xs font-semibold text-zinc-400">Cross-engine support</span>
-              <h2 className="text-xl md:text-2xl font-bold text-white mt-1">
-                Any-to-any relational database migration.
+              <div className="font-mono text-xs text-[#71717a] tracking-[0.04em]">
+                01 / DDL COMPILER
+              </div>
+              <h2 className="mt-1.5 font-sans text-2xl font-semibold tracking-[-0.03em] text-[#f4f4f5]">
+                AST-compiled schema conversion
               </h2>
             </div>
-            <Link to="/docs" className="text-xs font-medium text-indigo-400 hover:text-indigo-300">
-              View dialect compatibility specifications
-            </Link>
-          </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <div className="p-4 rounded-lg bg-zinc-900/60 border border-zinc-800">
-              <div className="text-white font-semibold text-sm mb-1 flex items-center justify-between">
-                <span>PostgreSQL</span>
-                <span className="text-[10px] font-mono bg-zinc-800 text-zinc-300 px-1.5 py-0.5 rounded">14–17</span>
-              </div>
-              <p className="text-xs text-zinc-400">Full JSONB, UUID, enum types, partition ranges, and WAL CDC.</p>
-            </div>
-
-            <div className="p-4 rounded-lg bg-zinc-900/60 border border-zinc-800">
-              <div className="text-white font-semibold text-sm mb-1 flex items-center justify-between">
-                <span>MySQL / Aurora</span>
-                <span className="text-[10px] font-mono bg-zinc-800 text-zinc-300 px-1.5 py-0.5 rounded">8.0+</span>
-              </div>
-              <p className="text-xs text-zinc-400">Keyset chunking, binlog replication, InnoDB engine optimization.</p>
-            </div>
-
-            <div className="p-4 rounded-lg bg-zinc-900/60 border border-zinc-800">
-              <div className="text-white font-semibold text-sm mb-1 flex items-center justify-between">
-                <span>SQL Server</span>
-                <span className="text-[10px] font-mono bg-zinc-800 text-zinc-300 px-1.5 py-0.5 rounded">2017–2022</span>
-              </div>
-              <p className="text-xs text-zinc-400">IDENTITY sequences, DATETIME2 microsecond parity, pyodbc native.</p>
-            </div>
-
-            <div className="p-4 rounded-lg bg-zinc-900/60 border border-zinc-800">
-              <div className="text-white font-semibold text-sm mb-1 flex items-center justify-between">
-                <span>Oracle DB</span>
-                <span className="text-[10px] font-mono bg-zinc-800 text-zinc-300 px-1.5 py-0.5 rounded">19c / 21c</span>
-              </div>
-              <p className="text-xs text-zinc-400">NUMBER types, sequences, PL/SQL trigger conversion assistance.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-
-      {/* ================= INTERACTIVE DIALECT CONVERTER SHOWCASE ================= */}
-      <section className="py-20 px-6 max-w-6xl mx-auto w-full">
-        <motion.div {...FADE_UP} className="mb-10 text-left">
-          <span className="text-xs font-semibold text-zinc-400">
-            Abstract syntax tree translation
-          </span>
-          <h2 className="text-2xl md:text-3xl font-bold text-white mt-1 mb-2">
-            How the AST compiler translates DDL across dialects
-          </h2>
-          <p className="text-sm text-zinc-400 max-w-2xl">
-            Fluxline parses source schema definitions into an abstract syntax tree to resolve constraint dependencies, type equivalences, and dialect-specific keywords before emitting target SQL.
-          </p>
-        </motion.div>
-
-        {/* Dialect Selectors */}
-        <div className="flex flex-wrap gap-2 mb-6">
-          {Object.entries(DIALECT_EXAMPLES).map(([key, ex]) => (
-            <button
-              key={key}
-              onClick={() => setActiveDialect(key)}
-              className={`px-3.5 py-1.5 rounded-md text-xs font-mono font-medium transition-all border cursor-pointer ${
-                activeDialect === key
-                  ? 'bg-zinc-800 border-zinc-600 text-white shadow-sm'
-                  : 'bg-zinc-900/80 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800'
-              }`}
-            >
-              {ex.title}
-            </button>
-          ))}
-        </div>
-
-        {/* Code Diff Container */}
-        <motion.div 
-          key={activeDialect}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3 }}
-          className="rounded-xl border border-zinc-800 bg-[#0c0c10] shadow-xl overflow-hidden"
-        >
-          <div className="p-3.5 bg-zinc-900/70 border-b border-zinc-800 flex items-center justify-between text-xs font-mono text-zinc-400">
-            <div className="flex items-center space-x-3">
-              <span className="text-zinc-200">Source: <strong>{DIALECT_EXAMPLES[activeDialect].from}</strong></span>
-              <span>to</span>
-              <span className="text-emerald-400">Target: <strong>{DIALECT_EXAMPLES[activeDialect].to}</strong></span>
-            </div>
-            <Link to="/sandbox" className="text-indigo-400 hover:text-indigo-300 font-sans font-medium">
-              Test custom DDL in SQL Lab
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-zinc-800">
-            <div className="p-5 bg-zinc-950/60 font-mono text-xs leading-relaxed text-zinc-300 overflow-x-auto">
-              <div className="text-xs text-zinc-400 font-medium mb-2">Source dialect DDL</div>
-              <pre><code>{DIALECT_EXAMPLES[activeDialect].sourceCode}</code></pre>
-            </div>
-
-            <div className="p-5 bg-zinc-950/90 font-mono text-xs leading-relaxed text-emerald-300/90 overflow-x-auto">
-              <div className="text-xs text-emerald-400 font-medium mb-2">Translated target DDL</div>
-              <pre><code>{DIALECT_EXAMPLES[activeDialect].targetCode}</code></pre>
-            </div>
-          </div>
-
-          <div className="p-4 bg-zinc-900/40 border-t border-zinc-800 text-xs">
-            <h4 className="text-zinc-300 font-medium text-xs mb-2">Dialect specifics handled</h4>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-zinc-300 font-mono text-[11px]">
-              {DIALECT_EXAMPLES[activeDialect].notes.map((note, idx) => (
-                <div key={idx} className="flex items-center space-x-2">
-                  <div className="w-1 h-1 rounded-full bg-indigo-400" />
-                  <span>{note}</span>
-                </div>
+            {/* Segmented Dialect Control */}
+            <div className="bg-[#111114] p-1 rounded-md border border-[#202024] inline-flex flex-wrap lg:flex-nowrap gap-1 self-start lg:self-auto">
+              {Object.entries(DIALECT_EXAMPLES).map(([key, ex]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setActiveDialect(key)
+                    setCopiedTarget(false)
+                  }}
+                  className={`px-2.5 py-1 rounded text-[11px] font-mono whitespace-nowrap active:scale-[0.98] transition-all duration-150 cursor-pointer ${
+                    activeDialect === key
+                      ? 'bg-[#1b1b20] text-[#f4f4f5] border border-[#2e2e36] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]'
+                      : 'text-[#71717a] hover:text-[#e4e4e7] border border-transparent'
+                  }`}
+                >
+                  {ex.title}
+                </button>
               ))}
             </div>
           </div>
-        </motion.div>
-      </section>
 
+          {/* Two-Column IDE Code Panel */}
+          <div className="border border-[#222226] rounded-lg bg-[#0c0c0e] overflow-hidden shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
+            <div className="px-4 py-2.5 border-b border-[#202024] bg-[#0f0f12] grid grid-cols-1 lg:grid-cols-2 items-center gap-2 text-xs font-mono">
+              <div className="flex items-center gap-2 text-[#a1a1aa]">
+                <span className="text-[#f4f4f5]">Source DDL</span>
+                <span className="text-[#3f3f46]">·</span>
+                <span className="text-[#71717a]">{currentExample.from}</span>
+              </div>
 
-      {/* ================= PERFORMANCE BENCHMARKS TABLE ================= */}
-      <section className="py-16 border-y border-zinc-800/80 bg-zinc-950/40">
-        <div className="max-w-6xl mx-auto px-6">
+              <div className="flex items-center justify-between lg:pl-4">
+                <div className="flex items-center gap-2 text-[#a1a1aa]">
+                  <span className="text-[#f4f4f5]">Target DDL</span>
+                  <span className="text-[#3f3f46]">·</span>
+                  <span className="text-[#71717a]">{currentExample.to}</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCopyTarget}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-mono active:scale-[0.98] transition-all duration-150 cursor-pointer ${
+                    copiedTarget
+                      ? 'bg-[#10b981]/10 border-[#10b981]/30 text-[#10b981]'
+                      : 'bg-[#141417] border-[#27272a] hover:border-[#32323a] text-[#e4e4e7]'
+                  }`}
+                >
+                  {copiedTarget ? (
+                    <>
+                      <Check className="w-3 h-3 text-[#10b981]" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3 text-[#71717a]" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div
+              key={activeDialect}
+              className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#202024] flux-code-swap"
+            >
+              <CodePane code={currentExample.sourceCode} />
+              <CodePane code={currentExample.targetCode} />
+            </div>
+          </div>
+        </section>
+
+        {/* ================= BLOCK 4: UNIFIED 3-COLUMN ARCHITECTURAL STRIP ================= */}
+        <section className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#1c1c20] border-y border-[#1c1c20] bg-[#0b0b0d]">
+          {ARCHITECTURAL_PILLARS.map((pillar) => {
+            const Icon = pillar.icon
+            return (
+              <div
+                key={pillar.title}
+                onMouseMove={handleSpotlightMove}
+                className="flux-spotlight p-8 hover:bg-[#101014] transition-colors duration-150"
+              >
+                <div className="relative z-10 flex items-center gap-2.5 mb-2.5">
+                  <Icon className="w-4 h-4 text-[#a1a1aa] shrink-0" />
+                  <h3 className="font-sans text-sm font-medium text-[#f4f4f5] tracking-[-0.01em]">
+                    {pillar.title}
+                  </h3>
+                </div>
+                <p className="relative z-10 font-sans text-xs text-[#a1a1aa] leading-relaxed">
+                  {pillar.body}
+                </p>
+              </div>
+            )
+          })}
+        </section>
+
+        {/* ================= BLOCK 5: VISUAL THROUGHPUT BENCHMARKS ================= */}
+        <section className="py-16 px-6 lg:px-10 overflow-x-hidden" ref={benchmarksRef}>
           <div className="mb-8">
-            <span className="text-xs font-semibold text-zinc-400">Engine performance</span>
-            <h2 className="text-2xl font-bold text-white mt-1">
-              Throughput benchmarked on production datasets.
+            <div className="font-mono text-xs text-[#71717a] tracking-[0.04em]">
+              02 / BENCHMARKS
+            </div>
+            <h2 className="mt-1.5 font-sans text-2xl font-semibold tracking-[-0.03em] text-[#f4f4f5]">
+              Measured transfer throughput
             </h2>
-            <p className="text-xs text-zinc-400 mt-1">
-              Measured using Keyset Streaming vs standard OFFSET paging vs native pgloader across AWS RDS instances.
+            <p className="mt-1.5 font-sans text-xs text-[#71717a]">
+              Local benchmark runs comparing native pgloader and parallel keyset streaming.
             </p>
           </div>
 
-          <div className="rounded-xl border border-zinc-800 bg-[#0e0e12] overflow-hidden">
-            <table className="w-full text-left border-collapse font-mono text-xs">
-              <thead>
-                <tr className="bg-zinc-900/80 border-b border-zinc-800 text-zinc-400 text-[11px]">
-                  <th className="p-3.5 font-medium">Migration Pair</th>
-                  <th className="p-3.5 font-medium">Dataset Size</th>
-                  <th className="p-3.5 font-medium">Streaming Mode</th>
-                  <th className="p-3.5 font-medium">Throughput Rate</th>
-                  <th className="p-3.5 font-medium text-right">Elapsed Time</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800/60 text-zinc-300">
-                <tr>
-                  <td className="p-3.5 text-white font-semibold">MySQL 8 ➔ PostgreSQL 16</td>
-                  <td className="p-3.5">200,000 rows</td>
-                  <td className="p-3.5 text-indigo-400">pgloader (WSL native)</td>
-                  <td className="p-3.5 text-emerald-400 font-semibold">27,397 rows/sec</td>
-                  <td className="p-3.5 text-right font-semibold text-zinc-100">7.3 sec</td>
-                </tr>
-                <tr>
-                  <td className="p-3.5 text-white font-semibold">SQL Server ➔ PostgreSQL 16</td>
-                  <td className="p-3.5">200,000 rows</td>
-                  <td className="p-3.5 text-indigo-400">pgloader (WSL native)</td>
-                  <td className="p-3.5 text-emerald-400 font-semibold">24,540 rows/sec</td>
-                  <td className="p-3.5 text-right font-semibold text-zinc-100">8.1 sec</td>
-                </tr>
-                <tr>
-                  <td className="p-3.5 text-white font-semibold">SQL Server ➔ MySQL 8.0</td>
-                  <td className="p-3.5">200,000 rows</td>
-                  <td className="p-3.5 text-sky-400">Keyset Streaming (Parallel)</td>
-                  <td className="p-3.5 text-emerald-400 font-semibold">10,800 rows/sec</td>
-                  <td className="p-3.5 text-right font-semibold text-zinc-100">18.5 sec</td>
-                </tr>
-                <tr>
-                  <td className="p-3.5 text-white font-semibold">PostgreSQL ➔ MySQL 8.0</td>
-                  <td className="p-3.5">1,000,000 rows</td>
-                  <td className="p-3.5 text-sky-400">Keyset Streaming (Parallel)</td>
-                  <td className="p-3.5 text-emerald-400 font-semibold">34,200 rows/sec</td>
-                  <td className="p-3.5 text-right font-semibold text-zinc-100">29.2 sec</td>
-                </tr>
-              </tbody>
-            </table>
+          <div className="border border-[#202024] rounded-lg overflow-hidden bg-[#0c0c0e]">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse font-mono text-xs whitespace-nowrap">
+                <thead>
+                  <tr className="border-b border-[#202024] bg-[#0f0f12] text-[#71717a] text-[11px]">
+                    <th className="py-3 px-4 font-medium">Migration Pair</th>
+                    <th className="py-3 px-4 font-medium">Rows</th>
+                    <th className="py-3 px-4 font-medium">Mode</th>
+                    <th className="py-3 px-4 font-medium">Throughput</th>
+                    <th className="py-3 px-4 font-medium text-right">Elapsed</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1c1c20] text-[#d4d4d8]">
+                  {BENCHMARK_ROWS.map((row, idx) => {
+                    const widthPct = Math.round((row.rate / MAX_THROUGHPUT) * 100)
+                    return (
+                      <tr key={row.pair} className="hover:bg-[#111114] transition-colors duration-150">
+                        <td className="py-3.5 px-4 text-[#f4f4f5] font-medium">
+                          {row.pair}
+                        </td>
+                        <td className="py-3.5 px-4 tabular-nums text-[#a1a1aa]">
+                          {row.rows}
+                        </td>
+                        <td className="py-3.5 px-4 text-[#a1a1aa]">
+                          {row.mode}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-3">
+                            <span className="text-[#f4f4f5] tabular-nums w-32">
+                              {row.rateLabel}
+                            </span>
+                            <div className="w-24 h-1.5 rounded-full bg-[#18181c] overflow-hidden shrink-0">
+                              <div
+                                className="h-full rounded-full bg-emerald-500/80 origin-left transition-transform duration-700 ease-out"
+                                style={{
+                                  width: `${widthPct}%`,
+                                  transform: benchmarksVisible ? 'scaleX(1)' : 'scaleX(0)',
+                                  transitionDelay: `${idx * 80}ms`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-right tabular-nums text-[#e4e4e7]">
+                          {row.elapsed}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-
-      {/* ================= 6 CORE ENGINEERING PILLARS ================= */}
-      <section className="py-20 px-6 max-w-6xl mx-auto" id="features">
-        <motion.div {...FADE_UP} className="mb-12 text-left">
-          <span className="text-xs font-semibold text-zinc-400">Architecture</span>
-          <h2 className="text-2xl md:text-3xl font-bold text-white mt-1">
-            Engineered for production database reliability.
-          </h2>
-          <p className="text-sm text-zinc-400 mt-1 max-w-2xl">
-            Built from first principles to avoid the subtle traps of cross-database cutovers.
-          </p>
-        </motion.div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          
-          <motion.div {...FADE_UP} className="p-5 rounded-xl bg-zinc-900/50 border border-zinc-800 hover:border-zinc-700 transition-all flex flex-col justify-between">
-            <div>
-              <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 mb-4">
-                <ShieldCheck className="w-4 h-4" />
-              </div>
-              <h3 className="text-sm font-semibold text-white mb-2">Dry-Run Pre-flight Checks</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Compile schemas and sample data passes without touching production targets. Inspect constraint mismatches, column truncations, and missing types before applying changes.
-              </p>
-            </div>
-          </motion.div>
-
-          <motion.div {...FADE_UP} className="p-5 rounded-xl bg-zinc-900/50 border border-zinc-800 hover:border-zinc-700 transition-all flex flex-col justify-between">
-            <div>
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mb-4">
-                <Zap className="w-4 h-4" />
-              </div>
-              <h3 className="text-sm font-semibold text-white mb-2">Keyset Chunking Stream</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Avoids slow <code className="text-zinc-200">OFFSET</code> paging that degrades on deep tables. Uses deterministic indexed ranges for sustained 30,000+ rows/sec throughput without locking source tables.
-              </p>
-            </div>
-          </motion.div>
-
-          <motion.div {...FADE_UP} className="p-5 rounded-xl bg-zinc-900/50 border border-zinc-800 hover:border-zinc-700 transition-all flex flex-col justify-between">
-            <div>
-              <div className="w-8 h-8 rounded-lg bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400 mb-4">
-                <Network className="w-4 h-4" />
-              </div>
-              <h3 className="text-sm font-semibold text-white mb-2">FK Dependency Sequencing</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Constructs a directed acyclic graph (DAG) of all foreign key relationships to automatically migrate parent tables before dependent children, preventing constraint deadlocks.
-              </p>
-            </div>
-          </motion.div>
-
-          <motion.div {...FADE_UP} className="p-5 rounded-xl bg-zinc-900/50 border border-zinc-800 hover:border-zinc-700 transition-all flex flex-col justify-between">
-            <div>
-              <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 mb-4">
-                <BarChart3 className="w-4 h-4" />
-              </div>
-              <h3 className="text-sm font-semibold text-white mb-2">Byte-Level Checksums</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Computes cryptographic hash digests across source and target tables to confirm zero bit rot, truncation, or encoding corruption after cutover completion.
-              </p>
-            </div>
-          </motion.div>
-
-          <motion.div {...FADE_UP} className="p-5 rounded-xl bg-zinc-900/50 border border-zinc-800 hover:border-zinc-700 transition-all flex flex-col justify-between">
-            <div>
-              <div className="w-8 h-8 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400 mb-4">
-                <Layers className="w-4 h-4" />
-              </div>
-              <h3 className="text-sm font-semibold text-white mb-2">Transactional Rollback</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Target table states are tracked with exact commit offsets. If a network interruption occurs, the engine resumes cleanly without requiring a full restart.
-              </p>
-            </div>
-          </motion.div>
-
-          <motion.div {...FADE_UP} className="p-5 rounded-xl bg-zinc-900/50 border border-zinc-800 hover:border-zinc-700 transition-all flex flex-col justify-between">
-            <div>
-              <div className="w-8 h-8 rounded-lg bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 mb-4">
-                <Terminal className="w-4 h-4" />
-              </div>
-              <h3 className="text-sm font-semibold text-white mb-2">GitOps CLI & CI/CD</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Automate schema diffing and ephemeral staging database teardowns directly in GitHub Actions or GitLab CI using the lightweight Fluxline CLI.
-              </p>
-            </div>
-          </motion.div>
-
-        </div>
-      </section>
-
-
-      {/* ================= CLI & DEVELOPER WORKFLOW ================= */}
-      <section className="py-16 border-y border-zinc-800/80 bg-zinc-950/40">
-        <div className="max-w-6xl mx-auto px-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 items-center">
-            
-            <motion.div {...FADE_UP}>
-              <span className="text-xs font-semibold text-zinc-400">Developer workflows</span>
-              <h2 className="text-2xl font-bold text-white mt-1 mb-3">
-                Run via web console, CLI, or CI/CD pipelines.
-              </h2>
-              <p className="text-xs text-zinc-400 mb-6 leading-relaxed">
-                Use the web UI for interactive visual migrations, or embed Fluxline in your deployment scripts for repeatable, automated database syncs.
-              </p>
-
-              <div className="space-y-2 text-xs font-mono text-zinc-300 mb-6">
-                <div className="flex items-center space-x-2">
-                  <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Supports JSON config files & environment variables</span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Exportable audit reports in Markdown and JSON</span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>REST API for ephemeral staging branch replication</span>
-                </div>
-              </div>
-
-              <div className="flex items-center space-x-3">
-                <Link to="/docs" className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white font-sans text-xs font-semibold border border-zinc-700 transition-all flex items-center space-x-1.5">
-                  <Terminal className="w-3.5 h-3.5" />
-                  <span>Read CLI Documentation</span>
-                </Link>
-              </div>
-            </motion.div>
-
-            {/* Terminal Box */}
-            <motion.div {...FADE_UP}>
-              <div className="rounded-xl border border-zinc-800 bg-[#09090d] shadow-2xl overflow-hidden font-mono text-xs">
-                <div className="h-9 bg-zinc-900/80 border-b border-zinc-800 flex items-center justify-between px-3.5">
-                  <div className="flex items-center space-x-1.5">
-                    <div className="w-2.5 h-2.5 rounded-full bg-zinc-700" />
-                    <div className="w-2.5 h-2.5 rounded-full bg-zinc-700" />
-                    <div className="w-2.5 h-2.5 rounded-full bg-zinc-700" />
-                    <span className="text-zinc-500 text-[11px] ml-2">fluxline-cli</span>
-                  </div>
-                  <button 
-                    onClick={copyCliCommand}
-                    className="text-[11px] text-zinc-400 hover:text-white flex items-center space-x-1 bg-zinc-800 px-2 py-0.5 rounded border border-zinc-700 transition-colors cursor-pointer"
-                  >
-                    {copiedCli ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedCli ? 'Copied' : 'Copy'}</span>
-                  </button>
-                </div>
-                <div className="p-5 text-zinc-300 leading-relaxed space-y-2">
-                  <div className="text-zinc-500"># Verify schema & estimate throughput</div>
-                  <div>
-                    <span className="text-indigo-400 font-bold">$</span> npx @fluxline/cli verify \<br/>
-                    &nbsp;&nbsp;--source "postgres://app_user:secret@db-prod.internal:5432/primary" \<br/>
-                    &nbsp;&nbsp;--target "mysql://db_admin:secret@aurora-cluster:3306/replica"
-                  </div>
-                  <div className="pt-2 text-zinc-400 space-y-0.5">
-                    <div>[1/3] Parsing source DDL AST... <span className="text-emerald-400">Done (124 tables)</span></div>
-                    <div>[2/3] Resolving FK DAG sequences... <span className="text-emerald-400">0 circular locks</span></div>
-                    <div>[3/3] Checking type compatibility... <span className="text-emerald-400">100% compliant</span></div>
-                  </div>
-                  <div className="pt-2 text-emerald-400 font-semibold">
-                    ✓ Pre-flight passed: Ready for live keyset stream.
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-
-          </div>
-        </div>
-      </section>
-
-
-      {/* ================= TECHNICAL FAQ ================= */}
-      <section className="py-16 border-t border-zinc-800/80 max-w-4xl mx-auto px-6">
-        <div className="mb-10 text-left">
-          <h2 className="text-xl md:text-2xl font-bold text-white mb-2">
-            Technical FAQ
-          </h2>
-          <p className="text-xs text-zinc-400">
-            Details on security, connection isolation, and transactional safety.
-          </p>
-        </div>
-
-        <div className="space-y-4">
-          {[
-            {
-              q: "Does Fluxline write to or lock source production tables?",
-              a: "No. Fluxline connects to the source database strictly using read-only permissions with repeatable-read isolation or binary log streaming (WAL / binlog). Source tables are never locked."
-            },
-            {
-              q: "How does keyset chunking handle tables with millions of rows?",
-              a: "Instead of OFFSET paging which forces the database engine to scan and discard rows, Fluxline queries indexed primary keys (e.g., WHERE id > :last_id LIMIT 10000). This delivers consistent sub-10ms chunk fetches regardless of table depth."
-            },
-            {
-              q: "What happens if a network interruption occurs mid-migration?",
-              a: "Fluxline continuously commits state checkpoints. Upon reconnection, it queries target table high-water marks and resumes from the exact offset, preventing duplicates or constraint errors."
-            },
-            {
-              q: "Can I run a dry-run test without inserting data into target?",
-              a: "Yes. In dry-run mode, schemas are translated and checked in a temporary target schema with zero-row insertions to verify syntax and constraint validity."
-            }
-          ].map((item, idx) => (
-            <div key={idx} className="p-5 rounded-lg bg-zinc-900/40 border border-zinc-800">
-              <h3 className="text-xs font-semibold text-white mb-1.5">{item.q}</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">{item.a}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-
-      {/* ================= READY TO MIGRATE CTA ================= */}
-      <section className="py-16 px-6 relative z-10">
-        <div className="max-w-4xl mx-auto rounded-2xl bg-zinc-900/80 border border-zinc-800 p-8 md:p-12 text-center relative overflow-hidden shadow-xl">
-          <h2 className="text-2xl md:text-3xl font-bold text-white mb-3 tracking-tight">
-            Ready to execute a deterministic migration?
-          </h2>
-          <p className="text-xs md:text-sm text-zinc-400 mb-6 max-w-xl mx-auto leading-relaxed">
-            Connect your databases, inspect compiled schema mappings, and verify data parity in minutes.
-          </p>
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-            <Link 
-              to="/app/new" 
-              className="w-full sm:w-auto px-6 py-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-sans text-sm font-semibold transition-all shadow-sm flex items-center justify-center space-x-2"
-            >
-              <span>Start Migration</span>
-            </Link>
-            <Link 
-              to="/sandbox" 
-              className="w-full sm:w-auto px-6 py-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-sans text-sm font-medium border border-zinc-700 transition-all flex items-center justify-center space-x-2"
-            >
-              <span>Open SQL Lab</span>
-            </Link>
-          </div>
-        </div>
-      </section>
-
+      </div>
     </div>
   )
 }

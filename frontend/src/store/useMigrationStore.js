@@ -18,6 +18,9 @@ export const useMigrationStore = create((set) => ({
   completedRows: 0,
   overallProgress: 0,
   rowsPerSec: 0,
+  durationSeconds: null,
+  startedAt: null,
+  completedAt: null,
 
   // Actions
   setTables: (updater) => set((state) => {
@@ -25,15 +28,21 @@ export const useMigrationStore = create((set) => ({
     const tableList = Object.values(nextTables)
     const totalRows = tableList.reduce((sum, t) => sum + (t.rows_total || 0), 0)
     const completedRows = tableList.reduce((sum, t) => sum + (t.rows_done || 0), 0)
-    let overallProgress = totalRows > 0 ? (completedRows / totalRows) * 100 : 0
-    if (overallProgress >= 100 && state.migrationStatus !== 'completed') {
-      overallProgress = 99
+
+    let overallProgress
+    if (state.migrationStatus === 'completed') {
+      overallProgress = 100
+    } else {
+      overallProgress = totalRows > 0 ? (completedRows / totalRows) * 100 : 0
+      if (overallProgress >= 100) {
+        overallProgress = 99
+      }
+      overallProgress = Math.round(overallProgress * 10) / 10
     }
-    overallProgress = Math.round(overallProgress * 10) / 10
 
     return {
       tables: nextTables,
-      totalRows,
+      totalRows: Math.max(totalRows, completedRows),
       completedRows,
       overallProgress,
     }
@@ -41,11 +50,54 @@ export const useMigrationStore = create((set) => ({
 
   setMigrationStatus: (status) => set((state) => {
     const nextStatus = typeof status === 'function' ? status(state.migrationStatus) : status
-    let overallProgress = state.overallProgress
-    if (nextStatus === 'completed' && state.totalRows > 0 && state.completedRows >= state.totalRows) {
-      overallProgress = 100
+    const now = Date.now()
+    const startedAt = state.startedAt ?? (nextStatus === 'running' ? now : null)
+    const completedAt = nextStatus === 'completed' || nextStatus === 'failed' ? (state.completedAt ?? now) : state.completedAt
+    const overallProgress = nextStatus === 'completed' ? 100 : state.overallProgress
+
+    return {
+      migrationStatus: nextStatus,
+      overallProgress,
+      startedAt,
+      completedAt,
     }
-    return { migrationStatus: nextStatus, overallProgress }
+  }),
+
+  completeJob: ({ durationSeconds = null, totalRows = null } = {}) => set((state) => {
+    const now = Date.now()
+    const nextTables = { ...state.tables }
+    let reconciled = false
+
+    for (const [key, tbl] of Object.entries(nextTables)) {
+      if (tbl.status === 'running' || tbl.status === 'pending') {
+        nextTables[key] = {
+          ...tbl,
+          status: 'completed',
+          rows_done: tbl.rows_total > 0 ? tbl.rows_total : tbl.rows_done,
+        }
+        reconciled = true
+      }
+    }
+
+    const tableList = Object.values(nextTables)
+    const tableTotalRows = tableList.reduce((sum, t) => sum + (t.rows_total || 0), 0)
+    const tableCompletedRows = tableList.reduce((sum, t) => sum + (t.rows_done || 0), 0)
+
+    const finalCompletedRows =
+      typeof totalRows === 'number' && totalRows > 0
+        ? Math.max(totalRows, tableCompletedRows)
+        : Math.max(tableCompletedRows, state.completedRows)
+    const finalTotalRows = Math.max(tableTotalRows, finalCompletedRows, state.totalRows)
+
+    return {
+      tables: reconciled ? nextTables : state.tables,
+      migrationStatus: 'completed',
+      overallProgress: 100,
+      completedRows: finalCompletedRows,
+      totalRows: finalTotalRows,
+      durationSeconds: typeof durationSeconds === 'number' ? durationSeconds : state.durationSeconds,
+      completedAt: state.completedAt ?? now,
+    }
   }),
 
   setPipelineStages: (updater) => set((state) => ({
@@ -55,18 +107,24 @@ export const useMigrationStore = create((set) => ({
   addLogsBatch: (newLogEntries) => set((state) => {
     if (!newLogEntries || newLogEntries.length === 0) return state
 
-    let currentLogs = state.logs
-    for (const entry of newLogEntries) {
-      if (currentLogs.length > 0 && 
-          currentLogs[currentLogs.length - 1].msg === entry.msg && 
-          currentLogs[currentLogs.length - 1].level === entry.level) {
+    const nonDuplicates = []
+    let lastMsg = state.logs.length > 0 ? state.logs[state.logs.length - 1].msg : null
+    let lastLevel = state.logs.length > 0 ? state.logs[state.logs.length - 1].level : null
+
+    for (let i = 0; i < newLogEntries.length; i++) {
+      const entry = newLogEntries[i]
+      if (entry.msg === lastMsg && entry.level === lastLevel) {
         continue
       }
-      currentLogs = [...currentLogs, entry]
+      nonDuplicates.push(entry)
+      lastMsg = entry.msg
+      lastLevel = entry.level
     }
 
-    // Keep last 500 entries in state for terminal buffer
-    const cappedLogs = currentLogs.length > 500 ? currentLogs.slice(-500) : currentLogs
+    if (nonDuplicates.length === 0) return state
+
+    const combined = state.logs.concat(nonDuplicates)
+    const cappedLogs = combined.length > 500 ? combined.slice(-500) : combined
     return { logs: cappedLogs }
   }),
 
@@ -81,5 +139,8 @@ export const useMigrationStore = create((set) => ({
     completedRows: 0,
     overallProgress: 0,
     rowsPerSec: 0,
+    durationSeconds: null,
+    startedAt: null,
+    completedAt: null,
   })
 }))

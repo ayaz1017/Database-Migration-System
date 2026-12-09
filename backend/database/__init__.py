@@ -12,8 +12,10 @@ from contextlib import contextmanager
 
 import os
 
-# Re-use the same DB_FILE configuration
-DB_FILE = os.environ.get("DB_PATH", "migrations.db")
+from backend.database.config import get_db_path, get_sqlite_connection
+
+# Re-use the canonical DB_PATH configuration
+DB_FILE = get_db_path()
 
 
 @contextmanager
@@ -31,9 +33,7 @@ def get_db(row_factory=False):
         row_factory: If True, sets conn.row_factory = sqlite3.Row for
                      dict-style row access.
     """
-    conn = sqlite3.connect(DB_FILE)
-    if row_factory:
-        conn.row_factory = sqlite3.Row
+    conn = get_sqlite_connection(row_factory=row_factory)
     cursor = conn.cursor()
     try:
         yield conn, cursor
@@ -44,3 +44,5 @@ def get_db(row_factory=False):
     finally:
         cursor.close()
         conn.close()
+
+from backend.database.async_db import db, AsyncDB, log_security_audit, async_log_security_audit

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import apiClient from '../apiClient';
 import toast from 'react-hot-toast';
 import { Lock, Loader } from 'lucide-react';

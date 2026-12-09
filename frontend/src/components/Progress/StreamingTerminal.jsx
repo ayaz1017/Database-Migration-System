@@ -1,43 +1,42 @@
-import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { Terminal, Maximize2, Minimize2, Play, Square, Settings2, ArrowDown } from 'lucide-react'
+import { memo, useEffect, useState, useRef, useMemo, useCallback } from 'react'
+import { Terminal, Maximize2, Minimize2, Pause, Play, Copy, Check, ArrowDown } from 'lucide-react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useMigrationStore } from '../../store/useMigrationStore'
 
 const getTagStyle = (level) => {
   switch (level) {
     case 'SUCCESS':
-      return 'bg-[#065f46] text-white'
+      return 'bg-emerald-500/10 text-emerald-400'
     case 'INFO':
-      return 'bg-[#1d4ed8] text-white'
+      return 'bg-[#18181b] text-[#a1a1aa]'
     case 'WARN':
-      return 'bg-[#92400e] text-white'
+      return 'bg-amber-500/10 text-amber-400'
     case 'ERROR':
-      return 'bg-[#7f1d1d] text-white'
+      return 'bg-red-500/10 text-red-400'
     default:
-      return 'bg-[#374151] text-gray-300'
+      return 'bg-[#18181b] text-[#71717a]'
   }
 }
 
-const LogLine = React.memo(function LogLine({ log }) {
+const LogLine = memo(function LogLine({ log }) {
   const parsedMsg = useMemo(() => {
     if (!log.msg) return ''
     return log.msg.split(/(['"].+?['"])/g).map((part, i) =>
-      /^['"].+?['"]$/.test(part) ? <span key={i} className="text-cyan-400 font-mono">{part}</span> : part
+      /^['"].+?['"]$/.test(part) ? <span key={i} className="text-[#f4f4f5] font-mono">{part}</span> : part
     )
   }, [log.msg])
 
   return (
-    <div className="flex items-baseline space-x-3 hover:bg-white/[0.03] px-2 py-1 rounded-lg transition-colors min-h-[30px]">
-      <span className="text-gray-500 font-mono text-[11px] shrink-0 font-medium">{log.timestamp}</span>
+    <div className="flex items-baseline gap-2.5 hover:bg-[#141417]/60 px-2 py-0.5 rounded transition-colors min-h-[24px] leading-6">
+      <span className="text-[#52525b] font-mono text-[11px] shrink-0 tabular-nums">{log.timestamp}</span>
       <span
-        className={`rounded-md px-2 py-1 text-[10px] font-mono font-bold tracking-wider uppercase shrink-0 ${getTagStyle(
+        className={`rounded px-1.5 py-0.5 text-[10px] font-mono font-medium tracking-wider uppercase shrink-0 leading-none ${getTagStyle(
           log.level
         )}`}
       >
         {log.level}
       </span>
-      <span className="text-[#f8fafc] text-[13px] break-all font-mono leading-relaxed">
+      <span className="text-[#d4d4d8] text-xs break-all font-mono leading-6">
         {parsedMsg}
       </span>
     </div>
@@ -51,19 +50,18 @@ function StreamingTerminal({ throughputMBs = 467, cpuUsage = 100 }) {
   const [isExpanded, setIsExpanded] = useState(false)
   const [isReceiving, setIsReceiving] = useState(false)
   const [isUserScrolledUp, setIsUserScrolledUp] = useState(false)
+  const [copiedLogs, setCopiedLogs] = useState(false)
 
   const containerRef = useRef(null)
   const receivingTimerRef = useRef(null)
 
-  // React Virtualizer setup for rendering DOM nodes efficiently
   const rowVirtualizer = useVirtualizer({
     count: logs.length,
     getScrollElement: () => containerRef.current,
-    estimateSize: () => 34,
-    overscan: 8,
+    estimateSize: () => 28,
+    overscan: 10,
   })
 
-  // Track active message receiving status for dot indicator
   useEffect(() => {
     if (logs.length > 0) {
       setIsReceiving(true)
@@ -77,7 +75,6 @@ function StreamingTerminal({ throughputMBs = 467, cpuUsage = 100 }) {
     }
   }, [logs.length])
 
-  // Auto-scroll when new logs arrive if user hasn't scrolled up
   useEffect(() => {
     if (!isPaused && !isUserScrolledUp && logs.length > 0) {
       rowVirtualizer.scrollToIndex(logs.length - 1, { align: 'end' })
@@ -98,55 +95,60 @@ function StreamingTerminal({ throughputMBs = 467, cpuUsage = 100 }) {
     setIsUserScrolledUp(false)
   }, [logs.length, rowVirtualizer])
 
+  const handleCopyLogs = useCallback(() => {
+    if (!logs.length) return
+    const text = logs.map((l) => `[${l.timestamp}] [${l.level}] ${l.msg}`).join('\n')
+    navigator.clipboard.writeText(text)
+    setCopiedLogs(true)
+    setTimeout(() => setCopiedLogs(false), 1500)
+  }, [logs])
+
   return (
     <div
-      className={`bg-[#0a0a0f] border border-white/10 rounded-2xl flex flex-col overflow-hidden transition-all duration-300 ${
-        isExpanded ? 'fixed inset-4 z-50 shadow-2xl shadow-accent/20' : 'h-[420px] relative'
+      className={`border border-[#202024] rounded-lg bg-[#09090b] flex flex-col overflow-hidden transition-all duration-200 ${
+        isExpanded ? 'fixed inset-4 z-50 shadow-2xl' : 'h-[420px] xl:h-[820px] relative'
       }`}
     >
-      {/* Terminal Header */}
-      <div className="bg-[#12121a] border-b border-white/10 px-4 py-3 flex items-center justify-between shrink-0">
-        <div className="flex items-center space-x-3">
-          <Terminal className="w-4 h-4 text-gray-400" />
-          <div className="flex items-center space-x-2">
-            <span className="relative flex h-2 w-2">
-              {isReceiving && (
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              )}
-              <span
-                className={`relative inline-flex rounded-full h-2 w-2 ${
-                  isReceiving ? 'bg-emerald-400' : 'bg-gray-600'
-                }`}
-              ></span>
-            </span>
-            <h3 className="font-sans text-[13px] font-semibold tracking-[0.08em] uppercase text-text-tertiary">
+      {/* Header */}
+      <div className="h-10 px-4 border-b border-[#1c1c20] bg-[#0c0c0e] flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Terminal className="w-3.5 h-3.5 text-[#71717a] shrink-0" />
+          <div className="flex items-center gap-2">
+            {isReceiving && (
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+            )}
+            <h3 className="font-mono text-[11px] font-medium tracking-wider uppercase text-[#d4d4d8] whitespace-nowrap">
               Live Output Console
             </h3>
           </div>
 
-          <div className="hidden sm:flex items-center gap-2 text-caption font-mono text-gray-400 bg-white/[0.04] px-2.5 py-1 rounded-md border border-white/5">
-            <span>{logs.length} events</span>
-            <span>•</span>
-            <span className="text-cyan-400 font-semibold">{throughputMBs} MB/s</span>
-            <span>•</span>
-            <span className="text-amber-400 font-semibold">{cpuUsage}% CPU</span>
-          </div>
+          <span className="hidden sm:inline font-mono text-[11px] text-[#71717a] tabular-nums truncate">
+            {logs.length} events · {throughputMBs} MB/s · {cpuUsage}% CPU
+          </span>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-1 shrink-0">
           <button
+            type="button"
             onClick={() => setIsPaused((prev) => !prev)}
-            className="p-1.5 hover:bg-white/10 rounded-lg transition-colors text-gray-400 hover:text-white flex items-center space-x-1 cursor-pointer"
-            title={isPaused ? 'Resume Stream' : 'Pause Stream'}
+            className="p-1.5 rounded hover:bg-[#18181b] text-[#71717a] hover:text-[#f4f4f5] transition-colors cursor-pointer"
+            title={isPaused ? 'Resume Auto-Scroll' : 'Pause Auto-Scroll'}
           >
-            {isPaused ? <Play className="w-3.5 h-3.5 text-emerald-400" /> : <Square className="w-3.5 h-3.5" />}
-          </button>
-          <button className="p-1.5 hover:bg-white/10 rounded-lg transition-colors text-gray-400 hover:text-white cursor-pointer">
-            <Settings2 className="w-3.5 h-3.5" />
+            {isPaused ? <Play className="w-3.5 h-3.5 text-emerald-400" /> : <Pause className="w-3.5 h-3.5" />}
           </button>
           <button
+            type="button"
+            onClick={handleCopyLogs}
+            className="p-1.5 rounded hover:bg-[#18181b] text-[#71717a] hover:text-[#f4f4f5] transition-colors cursor-pointer"
+            title="Copy Console Logs"
+          >
+            {copiedLogs ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
             onClick={() => setIsExpanded((prev) => !prev)}
-            className="p-1.5 hover:bg-white/10 rounded-lg transition-colors text-gray-400 hover:text-white cursor-pointer"
+            className="p-1.5 rounded hover:bg-[#18181b] text-[#71717a] hover:text-[#f4f4f5] transition-colors cursor-pointer"
+            title={isExpanded ? 'Exit Fullscreen' : 'Expand Console'}
           >
             {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
           </button>
@@ -157,10 +159,10 @@ function StreamingTerminal({ throughputMBs = 467, cpuUsage = 100 }) {
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto p-4 font-mono text-xs bg-[#07070b] custom-scrollbar relative"
+        className="flex-1 overflow-y-auto p-4 font-mono text-xs leading-6 bg-[#09090b] custom-scrollbar relative"
       >
         {logs.length === 0 ? (
-          <div className="text-[#6b7280] italic text-sm py-6 text-center">
+          <div className="text-[#52525b] text-xs py-6 text-center font-mono">
             Waiting for live WebSocket messages...
           </div>
         ) : (
@@ -177,6 +179,8 @@ function StreamingTerminal({ throughputMBs = 467, cpuUsage = 100 }) {
               return (
                 <div
                   key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  ref={rowVirtualizer.measureElement}
                   style={{
                     position: 'absolute',
                     top: 0,
@@ -194,22 +198,18 @@ function StreamingTerminal({ throughputMBs = 467, cpuUsage = 100 }) {
       </div>
 
       {/* Scroll to bottom button */}
-      <AnimatePresence>
-        {isUserScrolledUp && (
-          <motion.button
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 10 }}
-            onClick={scrollToBottom}
-            className="absolute bottom-4 right-6 bg-accent hover:bg-accent-hover text-white font-mono text-xs px-3.5 py-2 rounded-xl shadow-xl backdrop-blur border border-white/20 flex items-center space-x-2 z-20 cursor-pointer transition-all"
-          >
-            <ArrowDown className="w-4 h-4 animate-bounce" />
-            <span>Scroll to bottom</span>
-          </motion.button>
-        )}
-      </AnimatePresence>
+      {isUserScrolledUp && (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          className="absolute bottom-4 right-5 bg-[#141417] hover:bg-[#1c1c21] text-[#f4f4f5] font-mono text-xs px-3 py-1.5 rounded-md border border-[#27272a] shadow-lg flex items-center gap-1.5 z-20 cursor-pointer transition-colors"
+        >
+          <ArrowDown className="w-3.5 h-3.5 text-[#a1a1aa]" />
+          <span>Scroll to bottom</span>
+        </button>
+      )}
     </div>
   )
 }
 
-export default React.memo(StreamingTerminal)
+export default memo(StreamingTerminal)

@@ -5,9 +5,25 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      '/api': 'http://localhost:8000',
+      '/api': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true
+      },
+      '/auth': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        bypass: (req) => {
+          if (req.url && req.url.startsWith('/auth/callback')) {
+            return '/index.html'
+          }
+        }
+      },
+      '/health': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true
+      },
       '/ws': {
-        target: 'ws://localhost:8000',
+        target: 'ws://127.0.0.1:8000',
         ws: true
       }
     }
@@ -17,11 +33,19 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          vendor: ['react', 'react-dom'],
-          motion: ['framer-motion'],
-          charts: ['recharts'],
-          d3: ['d3']
+        manualChunks(id) {
+          if (id.includes('react') || id.includes('react-dom')) {
+            return 'vendor'
+          }
+          if (id.includes('framer-motion')) {
+            return 'motion'
+          }
+          if (id.includes('recharts')) {
+            return 'charts'
+          }
+          if (id.includes('d3')) {
+            return 'd3'
+          }
         }
       }
     }

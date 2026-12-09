@@ -2,6 +2,8 @@
 PostgreSQL Execution Engine for Universal Migration Engine.
 """
 
+import os
+import tempfile
 import platform
 import shutil
 import subprocess
@@ -63,29 +65,33 @@ class PostgresExecutionEngine:
         Stream rows from a table (fallback mode).
         """
         conn = psycopg2.connect(**self.config)
+        try:
+            # Get columns first with normal cursor
+            normal_cursor = conn.cursor()
+            normal_cursor.execute(f"SELECT * FROM {table_name} LIMIT 0")
+            columns = [desc[0] for desc in normal_cursor.description]
+            normal_cursor.close()
 
-        # Get columns first with normal cursor
-        normal_cursor = conn.cursor()
-        normal_cursor.execute(f"SELECT * FROM {table_name} LIMIT 0")
-        columns = [desc[0] for desc in normal_cursor.description]
-        normal_cursor.close()
+            # Using server-side cursor by naming it
+            cursor = conn.cursor(name=f"cursor_stream_{table_name}")
+            cursor.itersize = chunk_size
 
-        # Using server-side cursor by naming it
-        cursor = conn.cursor(name=f"cursor_stream_{table_name}")
-        cursor.itersize = chunk_size
+            cursor.execute(f"SELECT * FROM {table_name}")
 
-        cursor.execute(f"SELECT * FROM {table_name}")
+            while True:
+                rows = cursor.fetchmany(chunk_size)
+                if not rows:
+                    break
 
-        while True:
-            rows = cursor.fetchmany(chunk_size)
-            if not rows:
-                break
+                chunk = [dict(zip(columns, row)) for row in rows]
+                yield chunk
 
-            chunk = [dict(zip(columns, row)) for row in rows]
-            yield chunk
-
-        cursor.close()
-        conn.close()
+            cursor.close()
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     def convert_to_wsl_path(self, windows_path: str) -> str:
         """
@@ -140,8 +146,6 @@ LOAD DATABASE
         Auto-selects pgloader or streaming_fallback based on self.mode.
         """
         if self.mode in ["native_pgloader", "wsl_pgloader"]:
-            import os
-            import tempfile
 
             config_content = self.generate_pgloader_config(source_conn, target_conn, table_name)
 

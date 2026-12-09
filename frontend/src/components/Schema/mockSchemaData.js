@@ -98,27 +98,27 @@ export const initialEdges = [
     source: 'users',
     target: 'orders',
     animated: true,
-    style: { stroke: '#7c3aed', strokeWidth: 2 }
+    style: { stroke: '#52525b', strokeWidth: 1.5 }
   },
   {
     id: 'e-categories-products',
     source: 'categories',
     target: 'products',
     animated: true,
-    style: { stroke: '#7c3aed', strokeWidth: 2 }
+    style: { stroke: '#52525b', strokeWidth: 1.5 }
   },
   {
     id: 'e-orders-items',
     source: 'orders',
     target: 'order_items',
     animated: true,
-    style: { stroke: '#7c3aed', strokeWidth: 2 }
+    style: { stroke: '#52525b', strokeWidth: 1.5 }
   },
   {
     id: 'e-products-items',
     source: 'products',
     target: 'order_items',
     animated: true,
-    style: { stroke: '#7c3aed', strokeWidth: 2 }
+    style: { stroke: '#52525b', strokeWidth: 1.5 }
   }
 ];

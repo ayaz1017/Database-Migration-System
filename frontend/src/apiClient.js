@@ -1,5 +1,6 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-const WS_BASE = import.meta.env.VITE_WS_URL || 'ws://localhost:8000';
+const API_BASE = import.meta.env.VITE_API_URL !== undefined 
+  ? import.meta.env.VITE_API_URL 
+  : (typeof window !== 'undefined' && window.location && (window.location.port === '5173' || window.location.port === '3000') ? '' : 'http://localhost:8000');
 
 class ApiClient {
   constructor() {
@@ -33,10 +34,16 @@ class ApiClient {
     }
 
     const finalUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
-    let response = await fetch(finalUrl, {
-      ...options,
-      headers,
-    });
+    let response;
+    try {
+      response = await fetch(finalUrl, {
+        ...options,
+        headers,
+      });
+    } catch (netErr) {
+      console.error(`[ApiClient] Network request failed for ${finalUrl}:`, netErr);
+      throw netErr;
+    }
 
     if (response.status === 401 && !options._retry) {
       options._retry = true;
@@ -76,7 +83,7 @@ class ApiClient {
 
         headers['Authorization'] = `Bearer ${data.access_token}`;
         return fetch(finalUrl, { ...options, headers });
-      } catch (error) {
+      } catch {
         this.isRefreshing = false;
         localStorage.removeItem('access_token');
         localStorage.removeItem('refresh_token');
@@ -94,7 +101,7 @@ class ApiClient {
       let errorData;
       try {
          errorData = await response.json();
-      } catch (e) {
+      } catch {
          errorData = await response.text();
       }
       throw { status: response.status, data: errorData };

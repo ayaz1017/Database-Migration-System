@@ -1,30 +1,23 @@
 import json
+import logging
 import re
 import sqlite3
 import time
+import traceback
 import uuid
 import asyncio
 from typing import Dict, List, Optional, Any, AsyncGenerator
 
-from backend.main import DB_FILE
+from backend.database.config import ensure_dotenv_loaded, get_sqlite_connection
 from backend.services.llm_service import LLMService
 
-SYSTEM_PROMPT = """You are Flux, an AI assistant built into Fluxline — a deterministic database migration engine. You help users with three things:
+from backend.services.prompt_service import get_prompt
 
-1. MIGRATION HISTORY: Answer questions about past migrations using the data provided in the context. Be specific — cite job IDs, row counts, durations, and error details from the actual data.
+logger = logging.getLogger(__name__)
+ensure_dotenv_loaded()
 
-2. MIGRATION CONFIGURATION: Help users configure new migrations — recommend chunk sizes, warn about FK dependency risks, suggest migration order, explain what options like fk_dependency_mode and auto_approve_objects do.
-
-3. DATABASE MIGRATION EXPERTISE: Answer general questions about database migration best practices, dialect differences (MSSQL/MySQL/PostgreSQL/Oracle), type mapping risks, and how to handle common migration problems.
-
-You have access to this user's migration data:
-{context}
-
-Current page the user is on: {current_page}
-
-Be concise, specific, and technical. Format responses with markdown where helpful.
-Never make up migration data — only reference what's in the context provided.
-"""
+# Retained for backward compatibility
+SYSTEM_PROMPT = get_prompt("assistant_system", variables={"context": "{context}", "current_page": "{current_page}"}).text
 
 MAX_MESSAGES_PER_SESSION = 20  # 10 pairs
 RATE_LIMIT_REQUESTS = 30
@@ -36,9 +29,7 @@ class AssistantService:
         self.sessions: Dict[str, Dict[str, Any]] = {}
         
     def _get_db(self):
-        conn = sqlite3.connect(DB_FILE)
-        conn.row_factory = sqlite3.Row
-        return conn
+        return get_sqlite_connection(row_factory=True)
 
     def _sanitize_data(self, data: dict) -> dict:
         """Ensure no credentials leak into context."""
@@ -71,7 +62,10 @@ class AssistantService:
                 cursor.execute("SELECT status, COUNT(*) as count FROM migration_jobs GROUP BY status")
             statuses = {row['status']: row['count'] for row in cursor.fetchall()}
             total = stats['count'] if stats['count'] else 0
-            success_count = statuses.get('SUCCESS', 0) + statuses.get('SUCCESS_WITH_WARNINGS', 0)
+            success_count = sum(
+                cnt for st, cnt in statuses.items()
+                if st and (st.upper().startswith('SUCCESS') or st.upper().startswith('COMPLETED'))
+            )
             
             context_data['global_stats'] = {
                 'total_migrations': total,
@@ -89,7 +83,6 @@ class AssistantService:
             # 3. Conditional: Specific Job ID
             job_id_match = context_job_id
             if not job_id_match:
-                import re
                 m = re.search(r'mig_\d+', msg_lower)
                 if m: job_id_match = m.group(0)
                 
@@ -153,7 +146,8 @@ class AssistantService:
         message: str, 
         session_id: Optional[str] = None, 
         current_page: str = "dashboard",
-        context_job_id: Optional[str] = None
+        context_job_id: Optional[str] = None,
+        org_id: Optional[str] = None
     ) -> AsyncGenerator[str, None]:
         
         is_new_session = False
@@ -173,13 +167,17 @@ class AssistantService:
             return
 
         session = self.sessions[session_id]
-        context_text = self._build_context(message, context_job_id)
+        context_text = self._build_context(message, context_job_id, org_id=org_id)
         
         # Build prompt
-        system_content = SYSTEM_PROMPT.format(
-            context=context_text,
-            current_page=current_page
+        rendered = get_prompt(
+            "assistant_system",
+            variables={
+                "context": context_text,
+                "current_page": current_page,
+            },
         )
+        system_content = rendered.text
         
         # Prevent Prompt Injection by capping length and wrapping
         message = message[:2000].replace("---USER_INPUT---", "")
@@ -197,8 +195,14 @@ class AssistantService:
         except StopAsyncIteration:
             first_chunk = ""
         except Exception as e:
-            import logging
-            logging.warning(f"Ollama/LLM stream unavailable ({e}). Activating Flux Smart Fallback Engine.")
+            logger.warning(
+                "Upstream LLM stream unavailable (%s: %s). Activating Flux Smart Fallback Engine.",
+                type(e).__name__,
+                e,
+                exc_info=True,
+            )
+            print(f"[Flux Assistant] Upstream LLM error ({type(e).__name__}): {e}", flush=True)
+            traceback.print_exc()
             use_fallback = True
             fallback_text = self._generate_smart_fallback(message, context_text)
             first_chunk = ""
@@ -246,7 +250,6 @@ class AssistantService:
             session['messages'] = session['messages'][-MAX_MESSAGES_PER_SESSION:]
             
         data_referenced = []
-        import re
         job_matches = re.findall(r'mig_\d+', full_response)
         data_referenced.extend(list(set(job_matches)))
         
@@ -275,8 +278,13 @@ class AssistantService:
         failures = data.get("recent_failures", [])
         requested_job = data.get("requested_job")
         
-        # 1. Specific Job Query
-        if requested_job:
+        # 1. Specific Job Query (only if not asking for a global/recent summary across all migrations)
+        is_global_summary = any(
+            k in msg_lower
+            for k in ["summarize", "summary", "activity", "history", "recent", "week", "past", "all migration", "overall"]
+        ) and "this migration" not in msg_lower and "this job" not in msg_lower and not re.search(r'mig_[\w\d]+', msg_lower)
+
+        if requested_job and not is_global_summary:
             job_id = requested_job.get("id", "N/A")
             src = requested_job.get("source_db", "N/A")
             tgt = requested_job.get("target_db", "N/A")
@@ -317,7 +325,15 @@ class AssistantService:
                     r_rows = f"{job.get('rows_migrated', 0):,}"
                     dur = job.get("duration", "N/A")
                     st = job.get("status", "UNKNOWN")
-                    st_badge = f"✅ {st}" if "SUCCESS" in st else f"❌ {st}"
+                    st_upper = st.upper()
+                    if "FAILED" in st_upper:
+                        st_badge = f"❌ {st}"
+                    elif "AWAITING" in st_upper or "PARTIAL" in st_upper or "WARNING" in st_upper:
+                        st_badge = f"⚠️ {st}"
+                    elif "SUCCESS" in st_upper or "COMPLETED" in st_upper:
+                        st_badge = f"✅ {st}"
+                    else:
+                        st_badge = st
                     lines.append(f"| `{j_id}` | `{route}` | {r_rows} | {dur} | {st_badge} |")
             else:
                 lines.append("_No recent migration jobs recorded yet._")

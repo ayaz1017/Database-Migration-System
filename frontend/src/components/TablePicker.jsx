@@ -1,15 +1,10 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import apiClient from '../apiClient'
-import { Search, AlertCircle, Database, CheckSquare, Square, RefreshCw, Info, Layers } from 'lucide-react'
+import { Search, AlertCircle, CheckSquare, Square, RefreshCw, Info, Layers } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { API_BASE_URL } from '../config'
 import TableRow from './TableRow'
-
-// ─── Stagger animation cap ──────────────────────────────────────────────────
-// Only the first 15 rows animate with delay; the rest appear instantly to avoid
-// massive initial render stalls on schemas with 200+ tables.
-const STAGGER_CAP = 15
 
 export default function TablePicker({ sourceConfig, onOptionsChange, options }) {
   const [tables, setTables] = useState([])

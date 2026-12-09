@@ -1,4 +1,4 @@
-import React, { useMemo, useCallback } from 'react'
+import { useMemo, useCallback } from 'react'
 import {
   ReactFlow,
   Background,
@@ -62,8 +62,8 @@ const initialEdges = [
 ]
 
 export default function PipelineMap({ onNodeClick }) {
-  const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes)
-  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges)
+  const [nodes, , onNodesChange] = useNodesState(initialNodes)
+  const [edges, , onEdgesChange] = useEdgesState(initialEdges)
 
   const nodeTypes = useMemo(() => ({ archNode: ArchitectureNode }), [])
 

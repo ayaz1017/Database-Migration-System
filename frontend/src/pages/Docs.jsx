@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { Database, ShieldCheck, Play, Code } from 'lucide-react'
+import { ShieldCheck, Play, Code } from 'lucide-react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 
 export default function Docs() {

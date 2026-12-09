@@ -1,47 +1,66 @@
-import pytest
-from fastapi.testclient import TestClient
-from backend.main import app, DB_FILE
-from backend.services.auth_service import get_password_hash
+import os
+import tempfile
 import sqlite3
 import uuid
 import json
+import pytest
+
+# Safety net: guarantee auth tests never touch the persistent dev/prod database
+# even if executed outside backend/tests/conftest.py.
+_current_db = os.environ.get("DB_PATH", "")
+if not _current_db or "fluxline_pytest_" not in _current_db:
+    _tmp_auth_dir = tempfile.mkdtemp(prefix="fluxline_auth_test_")
+    os.environ["DB_PATH"] = os.path.join(_tmp_auth_dir, "test_auth.db")
+
+from fastapi.testclient import TestClient
+from backend.database.config import DEFAULT_DB_PATH, get_db_path, get_sqlite_connection
+from backend.main import app, init_db
+from backend.services.auth_service import get_password_hash
 
 client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def setup_db():
-    conn = sqlite3.connect(DB_FILE)
+    init_db()
+    current_db = get_db_path()
+    assert os.path.normcase(os.path.abspath(current_db)) != os.path.normcase(os.path.abspath(str(DEFAULT_DB_PATH))), (
+        f"Refusing to run destructive test fixture against live database: {current_db}"
+    )
+
+    conn = get_sqlite_connection()
     cursor = conn.cursor()
-    # Clear tables for isolation
+    # Clear tables inside isolated test database only
     cursor.execute("DELETE FROM users")
     cursor.execute("DELETE FROM organizations")
     cursor.execute("DELETE FROM refresh_tokens")
     cursor.execute("DELETE FROM migration_jobs")
-    conn.commit()
+    cursor.execute("DELETE FROM migration_logs")
 
     # Create default org and admin
     org_id = "test_org"
     admin_id = "test_admin"
     hashed_pw = get_password_hash("password")
-    
     cursor.execute("INSERT INTO organizations (id, name) VALUES (?, ?)", (org_id, "Test Org"))
-    cursor.execute("INSERT INTO users (id, org_id, email, hashed_password, role) VALUES (?, ?, ?, ?, ?)",
-                   (admin_id, org_id, "admin@test.com", hashed_pw, "Admin"))
-    
+    cursor.execute(
+        "INSERT INTO users (id, org_id, email, hashed_password, role) VALUES (?, ?, ?, ?, ?)",
+        (admin_id, org_id, "admin@test.com", hashed_pw, "Admin"),
+    )
     conn.commit()
     conn.close()
-    
+
     yield
-    
-    # Teardown
-    conn = sqlite3.connect(DB_FILE)
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM users")
-    cursor.execute("DELETE FROM organizations")
-    cursor.execute("DELETE FROM refresh_tokens")
-    cursor.execute("DELETE FROM migration_jobs")
-    conn.commit()
-    conn.close()
+
+    # Teardown isolated test database only
+    if os.path.exists(current_db):
+        conn = get_sqlite_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM users")
+        cursor.execute("DELETE FROM organizations")
+        cursor.execute("DELETE FROM refresh_tokens")
+        cursor.execute("DELETE FROM migration_jobs")
+        cursor.execute("DELETE FROM migration_logs")
+        conn.commit()
+        conn.close()
 
 def login(email="admin@test.com", password="password"):
     res = client.post("/auth/login", data={"username": email, "password": password})
@@ -177,20 +196,23 @@ def test_13_newly_created_user_only_sees_own_records():
     me_B = client.get("/auth/me", headers={"Authorization": f"Bearer {tokens_B['access_token']}"}).json()
     org_B = me_B["org_id"]
 
-    # Insert migration records directly for user A and user B
-    conn = sqlite3.connect(DB_FILE)
+    from backend.services.cache_service import cache
+    cache.invalidate_tag("history")
+
+    # Insert migration records directly for user A and user B in isolated test DB
+    conn = get_sqlite_connection()
     cursor = conn.cursor()
     cursor.execute(
-        "INSERT INTO migration_jobs (id, org_id, source_db, target_db, status, tables_migrated, rows_migrated, duration, timestamp, full_payload) "
+        "INSERT OR REPLACE INTO migration_jobs (id, org_id, source_db, target_db, status, tables_migrated, rows_migrated, duration, timestamp, full_payload) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         ("job_A", org_A, "postgres", "mysql", "SUCCESS", 5, 100, "1.2s", "2026-01-01T00:00:00", json.dumps({"id": "job_A", "status": "success"}))
     )
     cursor.execute(
-        "INSERT INTO migration_logs (job_id, timestamp, level, step, message) VALUES (?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO migration_logs (job_id, timestamp, level, step, message) VALUES (?, ?, ?, ?, ?)",
         ("job_A", "2026-01-01T00:00:00", "info", "init", "Started job A")
     )
     cursor.execute(
-        "INSERT INTO migration_jobs (id, org_id, source_db, target_db, status, tables_migrated, rows_migrated, duration, timestamp, full_payload) "
+        "INSERT OR REPLACE INTO migration_jobs (id, org_id, source_db, target_db, status, tables_migrated, rows_migrated, duration, timestamp, full_payload) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         ("job_B", org_B, "oracle", "postgres", "SUCCESS", 2, 50, "0.8s", "2026-01-01T01:00:00", json.dumps({"id": "job_B", "status": "success"}))
     )
@@ -220,3 +242,30 @@ def test_13_newly_created_user_only_sees_own_records():
     assert client.get("/api/migrations/job_A", headers={"Authorization": f"Bearer {tokens_B['access_token']}"}).status_code == 404
     assert client.get("/api/migrations/job_A/details", headers={"Authorization": f"Bearer {tokens_B['access_token']}"}).status_code == 404
     assert client.get("/api/migrations/job_A/logs", headers={"Authorization": f"Bearer {tokens_B['access_token']}"}).status_code == 404
+
+
+def test_14_user_persists_across_reinit_and_cwd_change(tmp_path, monkeypatch):
+    # Register a persistent user account
+    res = client.post("/auth/register", json={"email": "persist@test.com", "password": "PersistPass123!", "role": "Admin"})
+    assert res.status_code == 200
+    created = res.json()
+
+    # Simulate changing CWD (e.g. launching uvicorn from backend/ vs repo root)
+    # with a relative DB_PATH and re-running idempotent startup init_db().
+    other_cwd = tmp_path / "subdir"
+    other_cwd.mkdir()
+    monkeypatch.chdir(other_cwd)
+    monkeypatch.setenv("DB_PATH", "./data/fluxline.db")
+
+    from backend.database.config import PROJECT_ROOT
+    resolved = get_db_path()
+    assert resolved == str((PROJECT_ROOT / "data" / "fluxline.db").resolve())
+
+    # Restore isolated test DB and re-run init_db() to verify existing users are not wiped
+    monkeypatch.undo()
+    init_db()
+    tokens = login("persist@test.com", "PersistPass123!")
+    me = client.get("/auth/me", headers={"Authorization": f"Bearer {tokens['access_token']}"})
+    assert me.status_code == 200
+    assert me.json()["id"] == created["id"]
+    assert me.json()["email"] == "persist@test.com"

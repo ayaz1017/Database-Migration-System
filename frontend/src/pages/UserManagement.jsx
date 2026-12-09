@@ -23,7 +23,17 @@ export default function UserManagement() {
   }, []);
 
   useEffect(() => {
-    fetchUsers();
+    let isCancelled = false;
+    const loadUsers = async () => {
+      await Promise.resolve();
+      if (!isCancelled) {
+        await fetchUsers();
+      }
+    };
+    loadUsers();
+    return () => {
+      isCancelled = true;
+    };
   }, [fetchUsers]);
 
   const handleInvite = async (e) => {

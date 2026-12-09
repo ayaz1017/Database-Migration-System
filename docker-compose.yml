@@ -70,12 +70,18 @@ services:
       - "8000:8000"
     volumes:
       # Persist SQLite database
-      - ./data:/app/data
+      - fluxline_data:/app/data
+      - ./data/backups:/app/data/backups
       # Persist uploaded files if any
       - ./uploads:/app/uploads
     environment:
       # Database
       - DB_PATH=/app/data/fluxline.db
+
+      # Backups
+      - BACKUP_DIR=/app/data/backups
+      - BACKUP_RETENTION_DAYS=30
+      - BACKUP_MAX_STORAGE_GB=50
       
       # Ollama — points to ollama service
       - OLLAMA_BASE_URL=http://ollama:11434
@@ -83,6 +89,7 @@ services:
       - LLM_PROVIDER=ollama
       
       # Auth
+      - SECRET_KEY=${SECRET_KEY:-${JWT_SECRET_KEY}}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
       - JWT_ALGORITHM=HS256
       - ACCESS_TOKEN_EXPIRE_MINUTES=30
@@ -139,5 +146,7 @@ services:
       retries: 3
 
 volumes:
+  fluxline_data:
+    name: fluxline-data
   ollama_models:
     name: fluxline-ollama-models

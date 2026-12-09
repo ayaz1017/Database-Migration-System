@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Webhook, Plus, Trash2, Send, CheckCircle2, AlertCircle, Copy, Check, Eye, EyeOff, Code, RefreshCw, Activity, Terminal } from 'lucide-react'
+import { Webhook, Plus, Trash2, Send, Copy, Check, Eye, EyeOff, Code, RefreshCw, Activity } from 'lucide-react'
 import apiClient from '../apiClient'
 import { API_BASE_URL } from '../config'
 import toast from 'react-hot-toast'
@@ -43,11 +43,7 @@ export default function Webhooks() {
   const [saving, setSaving] = useState(false)
   const [testingId, setTestingId] = useState(null)
 
-  useEffect(() => {
-    fetchWebhooks()
-  }, [])
-
-  const fetchWebhooks = async () => {
+  const fetchWebhooks = useCallback(async () => {
     setLoading(true)
     try {
       const res = await apiClient.fetchWithAuth(`${API_BASE_URL}/api/webhooks`)
@@ -63,7 +59,21 @@ export default function Webhooks() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    let isCancelled = false
+    const loadWebhooks = async () => {
+      await Promise.resolve()
+      if (!isCancelled) {
+        await fetchWebhooks()
+      }
+    }
+    loadWebhooks()
+    return () => {
+      isCancelled = true
+    }
+  }, [fetchWebhooks])
 
   const handleToggleEvent = (eventId) => {
     if (selectedEvents.includes(eventId)) {
@@ -105,7 +115,7 @@ export default function Webhooks() {
       } else {
         toast.error('Failed to register webhook')
       }
-    } catch (err) {
+    } catch {
       toast.error('Network error creating webhook')
     } finally {
       setSaving(false)
@@ -123,7 +133,7 @@ export default function Webhooks() {
         toast.success(`Webhook ${!wh.enabled ? 'enabled' : 'disabled'}`)
         fetchWebhooks()
       }
-    } catch (e) {
+    } catch {
       toast.error('Failed to update status')
     }
   }
@@ -138,7 +148,7 @@ export default function Webhooks() {
         toast.success('Webhook deleted')
         fetchWebhooks()
       }
-    } catch (e) {
+    } catch {
       toast.error('Error deleting webhook')
     }
   }
@@ -156,7 +166,7 @@ export default function Webhooks() {
       } else {
         toast.error('Test payload failed to deliver')
       }
-    } catch (e) {
+    } catch {
       toast.error('Error executing test ping')
     } finally {
       setTestingId(null)

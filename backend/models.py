@@ -126,7 +126,24 @@ class MigrationOptions(BaseModel):
     validate_after: bool = True
     auto_fix: bool = True
 
+    # Backup options
+    auto_backup: bool = True
+    backup_before_migration: bool = True
+    backup_after_migration: bool = True
+    backup_source: bool = True
+    auto_restore_on_failure: bool = False
+
+
 from typing import Optional
+
+
+class DBConfig(BaseModel):
+    db_type: str
+    host: str
+    port: Optional[int] = None
+    username: str
+    password: str = ""
+    database: str
 
 class DriftChange(BaseModel):
     change_type: Literal[

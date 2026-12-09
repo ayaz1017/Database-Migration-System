@@ -1,4 +1,16 @@
+import json
+import os
+import re
+import uuid
+import sys
 from structlog import get_logger
+
+if hasattr(sys.stdout, 'reconfigure'):
+    try: sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    except Exception: pass
+if hasattr(sys.stderr, 'reconfigure'):
+    try: sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+    except Exception: pass
 
 logger = get_logger()
 
@@ -7,9 +19,23 @@ class TransactionManager:
     def __init__(self, target_conn, db_type: str, group_tables: list[str], job_id: str = None):
         self.job_id = job_id
         self.conn = target_conn
+        self.connection = target_conn
         self.db_type = db_type.lower()
         self.group_tables = group_tables
         self.cursor = self.conn.cursor()
+        self._verified_tables = set()
+        if self.db_type == "mysql":
+            self._tune_mysql_session()
+
+    def _tune_mysql_session(self):
+        try:
+            self.cursor.execute("SET SESSION bulk_insert_buffer_size = 268435456")
+            self.cursor.execute("SET SESSION net_read_timeout = 600")
+            self.cursor.execute("SET SESSION net_write_timeout = 600")
+            self.cursor.execute("SET SESSION unique_checks = 0")
+            self.cursor.execute("SET SESSION foreign_key_checks = 0")
+        except Exception as e:
+            logger.warning(f"Failed to tune MySQL session in TransactionManager: {e}")
 
     def check_privileges(self) -> bool:
         if self.db_type in ["postgres", "postgresql"]:
@@ -77,6 +103,7 @@ class TransactionManager:
             self.cursor.execute("SET session_replication_role = 'replica'")
         elif self.db_type == "mysql":
             self.cursor.execute("SET FOREIGN_KEY_CHECKS=0")
+            self.cursor.execute("SET UNIQUE_CHECKS=0")
         elif self.db_type == "mssql":
             for table in self.group_tables:
                 self.cursor.execute(f"ALTER TABLE {table} NOCHECK CONSTRAINT ALL")
@@ -94,6 +121,7 @@ class TransactionManager:
             self.cursor.execute("SET session_replication_role = 'origin'")
         elif self.db_type == "mysql":
             self.cursor.execute("SET FOREIGN_KEY_CHECKS=1")
+            self.cursor.execute("SET UNIQUE_CHECKS=1")
         elif self.db_type == "mssql":
             for table in self.group_tables:
                 self.cursor.execute(f"ALTER TABLE {table} CHECK CONSTRAINT ALL")
@@ -122,8 +150,6 @@ class TransactionManager:
     def _save_dropped_indexes(self, table: str, indexes: list[str]):
         if not self.job_id:
             return
-        import json
-        import os
 
         from backend.database import get_db
 
@@ -145,7 +171,6 @@ class TransactionManager:
     def _get_dropped_indexes(self, table: str) -> list[str]:
         if not self.job_id:
             return []
-        import json
 
         from backend.database import get_db
 
@@ -160,7 +185,6 @@ class TransactionManager:
     def _clear_dropped_indexes(self, table: str):
         if not self.job_id:
             return
-        import json
 
         from backend.database import get_db
 
@@ -177,7 +201,6 @@ class TransactionManager:
                     )
 
     def disable_indexes_for_table(self, table: str, row_count: int):
-        import os
 
         threshold = int(os.environ.get("INDEX_DISABLE_THRESHOLD", 100000))
         if row_count < threshold:
@@ -254,22 +277,158 @@ class TransactionManager:
         self.conn.commit()
 
     def rollback(self) -> None:
-        self.conn.rollback()
-        # Explicitly re-enable constraints on rollback for MySQL and MSSQL
-        if self.db_type == "mysql":
-            try:
-                self.cursor.execute("SET FOREIGN_KEY_CHECKS=1")
-            except Exception:
-                pass
-        elif self.db_type == "mssql":
-            for table in self.group_tables:
+        try:
+            self.conn.rollback()
+        finally:
+            # Explicitly re-enable constraints and checks on rollback
+            if self.db_type == "mysql":
                 try:
-                    self.cursor.execute(f"ALTER TABLE {table} CHECK CONSTRAINT ALL")
+                    self.cursor.execute("SET SESSION unique_checks = 1")
+                    self.cursor.execute("SET SESSION foreign_key_checks = 1")
                 except Exception:
                     pass
+            elif self.db_type == "mssql":
+                for table in self.group_tables:
+                    try:
+                        self.cursor.execute(f"ALTER TABLE {table} CHECK CONSTRAINT ALL")
+                    except Exception:
+                        pass
 
     def close(self) -> None:
-        self.cursor.close()
+        try:
+            if self.db_type == "mysql":
+                try:
+                    self.cursor.execute("SET SESSION unique_checks = 1")
+                    self.cursor.execute("SET SESSION foreign_key_checks = 1")
+                except Exception:
+                    pass
+        finally:
+            try:
+                self.cursor.close()
+            except Exception:
+                pass
+
+    def get_target_columns(self, table_name: str) -> list[str]:
+        """Fetch actual column names currently existing in the target table."""
+        clean_table = table_name.strip('`"[]')
+        try:
+            res = None
+            if self.db_type == "mysql":
+                self.cursor.execute(f"SHOW COLUMNS FROM `{clean_table}`")
+                res = self.cursor.fetchall()
+            elif self.db_type in ["postgres", "postgresql"]:
+                self.cursor.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = %s AND table_schema = current_schema()",
+                    (clean_table.lower(),),
+                )
+                res = self.cursor.fetchall()
+                if not res or not isinstance(res, (list, tuple)):
+                    self.cursor.execute(
+                        "SELECT column_name FROM information_schema.columns WHERE table_name = %s",
+                        (clean_table.lower(),),
+                    )
+                    res = self.cursor.fetchall()
+            elif self.db_type == "mssql":
+                self.cursor.execute(
+                    "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = ?",
+                    (clean_table,),
+                )
+                res = self.cursor.fetchall()
+            elif self.db_type == "oracle":
+                self.cursor.execute(
+                    "SELECT COLUMN_NAME FROM USER_TAB_COLS WHERE TABLE_NAME = UPPER(:1)",
+                    (clean_table,),
+                )
+                res = self.cursor.fetchall()
+
+            if not isinstance(res, (list, tuple)):
+                return []
+            return [row[0] for row in res if isinstance(row, (list, tuple)) and len(row) > 0 and isinstance(row[0], str)]
+        except Exception as e:
+            logger.warning(f"Failed to query target columns for table '{table_name}': {e}")
+        return []
+
+    def verify_table_columns(
+        self,
+        table_name: str,
+        source_columns: list[str],
+        auto_fix: bool = True,
+        sample_row: dict = None,
+    ) -> bool:
+        """Verify that the target table's actual columns match the source cursor columns.
+
+        If missing columns are detected and auto_fix is True, executes ALTER TABLE
+        to add the missing columns to the target before streaming data.
+
+        Raises:
+            ValueError: If missing columns exist and cannot / should not be auto-fixed.
+        """
+        if not source_columns:
+            return True
+
+        target_columns = self.get_target_columns(table_name)
+        if not target_columns:
+            # If target columns could not be queried or in mock tests, skip check
+            return True
+
+        target_cols_lower = {c.lower(): c for c in target_columns}
+        missing_columns = [col for col in source_columns if col.lower() not in target_cols_lower]
+
+        if not missing_columns:
+            self._verified_tables.add(table_name)
+            return True
+
+        logger.warning(
+            f"Target table '{table_name}' is missing columns expected by source cursor: {missing_columns}"
+        )
+
+        if auto_fix:
+            clean_table = table_name.strip('`"[]')
+            for col in missing_columns:
+                col_type = "TEXT"
+                if sample_row and col in sample_row and sample_row[col] is not None:
+                    val = sample_row[col]
+                    if isinstance(val, int):
+                        col_type = "BIGINT" if abs(val) > 2147483647 else "INT"
+                    elif isinstance(val, float):
+                        col_type = "DOUBLE" if self.db_type == "mysql" else "FLOAT"
+                    elif isinstance(val, bool):
+                        col_type = "TINYINT(1)" if self.db_type == "mysql" else "BOOLEAN"
+                    elif isinstance(val, bytes):
+                        col_type = "BLOB" if self.db_type == "mysql" else "BYTEA"
+                elif col.lower().endswith("id"):
+                    col_type = "BIGINT" if self.db_type in ("mysql", "postgres") else "NUMERIC(19,0)"
+                else:
+                    col_type = "TEXT" if self.db_type in ("mysql", "postgres") else "VARCHAR(255)"
+
+                try:
+                    if self.db_type == "mysql":
+                        self.cursor.execute(f"ALTER TABLE `{clean_table}` ADD COLUMN `{col}` {col_type} NULL")
+                    elif self.db_type in ["postgres", "postgresql"]:
+                        self.cursor.execute(f'ALTER TABLE "{clean_table}" ADD COLUMN "{col}" {col_type}')
+                    elif self.db_type == "mssql":
+                        self.cursor.execute(f"ALTER TABLE [{clean_table}] ADD [{col}] {col_type} NULL")
+                    elif self.db_type == "oracle":
+                        self.cursor.execute(f'ALTER TABLE "{clean_table}" ADD ("{col}" {col_type})')
+
+                    if hasattr(self.conn, "commit"):
+                        self.conn.commit()
+                    logger.info(f"Auto-fixed target table '{table_name}': added column '{col}' ({col_type})")
+                except Exception as alter_err:
+                    logger.error(f"Failed to auto-add missing column '{col}' to '{table_name}': {alter_err}")
+                    raise ValueError(
+                        f"Target table '{table_name}' column mismatch: missing columns {missing_columns}. "
+                        f"Auto-fix ALTER TABLE failed: {alter_err}"
+                    ) from alter_err
+
+            self._verified_tables.add(table_name)
+            return True
+        else:
+            raise ValueError(
+                f"Target table '{table_name}' column mismatch: missing columns {missing_columns} from source cursor. "
+                f"Enable 'Auto-fix minor DDL validation mismatches' or recreate the target table."
+            )
 
     def bulk_insert_chunk(self, table_name: str, rows: list[dict], chunk_offset: int = 0) -> int:
         """Insert a chunk of rows into the target table.
@@ -293,9 +452,13 @@ class TransactionManager:
         from backend.execution.exceptions import MigrationChunkError
 
         columns = list(rows[0].keys())
+
+        # Verify target table columns match source chunk columns before executing insert
+        if table_name not in self._verified_tables:
+            self.verify_table_columns(table_name, columns, auto_fix=True, sample_row=rows[0])
+
         cols_str = ", ".join(columns)
 
-        import json
         for row in rows:
             for k, v in row.items():
                 if isinstance(v, (dict, list)):
@@ -327,17 +490,25 @@ class TransactionManager:
                 logger.info(f"Using COPY for {table_name} — {len(rows)} rows")
 
                 try:
-                    if hasattr(self.connection, "set_client_encoding"):
+                    conn = getattr(self, "conn", None) or getattr(self, "connection", None)
+                    if hasattr(conn, "set_client_encoding"):
                         try:
-                            self.connection.set_client_encoding("UTF8")
+                            conn.set_client_encoding("UTF8")
                         except Exception:
                             pass
-                    self.cursor.copy_from(
-                        buffer,
-                        table_name,
-                        columns=columns,
-                        null="\\N",
-                    )
+                    if hasattr(self.cursor, "copy_expert"):
+                        self.cursor.copy_expert(
+                            f"COPY {table_name} ({cols_str}) FROM STDIN WITH (FORMAT text, NULL '\\N')",
+                            buffer,
+                        )
+                    else:
+                        self.cursor.copy_from(
+                            buffer,
+                            table_name,
+                            columns=columns,
+                            null="\\N",
+                        )
+                    self.conn.commit()
                     return len(rows)
                 except Exception as copy_err:
                     logger.warning(f"COPY failed for {table_name}: {copy_err}. Falling back to executemany.")
@@ -345,14 +516,32 @@ class TransactionManager:
                     sql = f"INSERT INTO {table_name} ({cols_str}) VALUES ({placeholders})"
                     data = [tuple(row[col] for col in columns) for row in rows]
                     self.cursor.executemany(sql, data)
+                    self.conn.commit()
                     return len(rows)
 
             elif self.db_type == "mysql":
-                placeholders = ", ".join(["%s"] * len(columns))
-                sql = f"INSERT IGNORE INTO {table_name} ({cols_str}) VALUES ({placeholders})"
-                data = [tuple(row[col] for col in columns) for row in rows]
-                self.cursor.executemany(sql, data)
-                return self.cursor.rowcount if self.cursor.rowcount > 0 else len(rows)
+                sub_batch_size = max(500, min(5000, int(os.environ.get("MYSQL_SUB_BATCH_SIZE", 3000))))
+                total_inserted = 0
+                clean_table = table_name.strip('`"[]')
+                escaped_cols = ", ".join(f"`{c.strip('`\"')}`" for c in columns)
+                placeholders_row = "(" + ", ".join(["%s"] * len(columns)) + ")"
+
+                for i in range(0, len(rows), sub_batch_size):
+                    batch = rows[i : i + sub_batch_size]
+                    sql = (
+                        f"INSERT IGNORE INTO `{clean_table}` ({escaped_cols}) VALUES "
+                        + ", ".join([placeholders_row] * len(batch))
+                    )
+                    flat_data = tuple(
+                        str(row[col]) if isinstance(row[col], (uuid.UUID, dict, list)) else row[col]
+                        for row in batch
+                        for col in columns
+                    )
+                    self.cursor.execute(sql, flat_data)
+                    total_inserted += self.cursor.rowcount if self.cursor.rowcount > 0 else len(batch)
+
+                self.conn.commit()
+                return total_inserted if total_inserted > 0 else len(rows)
 
             elif self.db_type == "mssql":
                 import decimal as _decimal
@@ -405,6 +594,7 @@ class TransactionManager:
                 except Exception:
                     pass
                 self.cursor.executemany(sql, data)
+                self.conn.commit()
                 return len(rows)
             elif self.db_type == "oracle":
                 placeholders = ", ".join([f":{i+1}" for i in range(len(columns))])
@@ -434,6 +624,7 @@ class TransactionManager:
                 
                 data = [tuple(_sanitize_oracle(row[col]) for col in columns) for row in rows]
                 self.cursor.executemany(sql, data)
+                self.conn.commit()
                 return len(rows)
 
             return 0
@@ -465,7 +656,6 @@ class TransactionManager:
             # ── Step C: Persist FAILED status to metadata DB ──────────────
             if self.job_id:
                 try:
-                    import json
                     from backend.database import get_db
                     with get_db() as (conn, cursor):
                         cursor.execute(

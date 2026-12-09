@@ -1,14 +1,13 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import apiClient from '../apiClient';
 import { API_BASE_URL } from '../config';
-
-const AuthContext = createContext();
+import { AuthContext } from './useAuth';
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const fetchUser = async () => {
+  const fetchUser = useCallback(async () => {
     try {
       const token = localStorage.getItem('access_token');
       if (token) {
@@ -17,15 +16,34 @@ export const AuthProvider = ({ children }) => {
       } else {
         setUser(null);
       }
-    } catch (error) {
+    } catch {
       setUser(null);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchUser();
+    let isCancelled = false;
+    const initAuth = async () => {
+      try {
+        const token = localStorage.getItem('access_token');
+        if (token) {
+          const response = await apiClient.get('/auth/me');
+          if (!isCancelled) setUser(response.data || response);
+        } else if (!isCancelled) {
+          setUser(null);
+        }
+      } catch {
+        if (!isCancelled) setUser(null);
+      } finally {
+        if (!isCancelled) setLoading(false);
+      }
+    };
+    initAuth();
+    return () => {
+      isCancelled = true;
+    };
   }, []);
 
   const login = async (email, password) => {
@@ -72,7 +90,7 @@ export const AuthProvider = ({ children }) => {
       if (refresh_token) {
         await apiClient.post('/auth/logout', { refresh_token });
       }
-    } catch (e) {
+    } catch {
       // Ignore errors on logout
     } finally {
       localStorage.removeItem('access_token');
@@ -87,5 +105,3 @@ export const AuthProvider = ({ children }) => {
     </AuthContext.Provider>
   );
 };
-
-export const useAuth = () => useContext(AuthContext);

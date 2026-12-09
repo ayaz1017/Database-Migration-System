@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { animate, useReducedMotion } from 'framer-motion'
 
 export default function AnimatedCounter({ value, duration = 1.2, formatter = (v) => v.toLocaleString() }) {
@@ -7,7 +7,6 @@ export default function AnimatedCounter({ value, duration = 1.2, formatter = (v)
 
   useEffect(() => {
     if (shouldReduceMotion) {
-      setDisplayValue(value)
       return
     }
 
@@ -22,5 +21,5 @@ export default function AnimatedCounter({ value, duration = 1.2, formatter = (v)
     return () => controls.stop()
   }, [value, duration, shouldReduceMotion])
 
-  return <span>{formatter(displayValue)}</span>
+  return <span>{formatter(shouldReduceMotion ? value : displayValue)}</span>
 }

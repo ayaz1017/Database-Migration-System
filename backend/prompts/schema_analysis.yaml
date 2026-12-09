@@ -1,0 +1,10 @@
+name: schema_analysis
+description: Analyze DDL for migration warnings, recommendations, and unsupported objects
+input_variables:
+  - ddl_text
+default_model_params:
+  temperature: 0.1
+  max_tokens: 2048
+messages:
+  - role: user
+    content: "Analyze this DDL for a database migration. Return ONLY valid JSON with keys: warnings (list[str]), recommendations (list[str]), unsupported_object_explanations (list[str]).\nDDL:\n{ddl_text}"

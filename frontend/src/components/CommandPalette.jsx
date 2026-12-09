@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { 
   Search, Database, LayoutDashboard, Plus, Activity, Network, 
-  History, DollarSign, BookOpen, Cpu, Shield, Sun, Moon, 
-  Terminal, ArrowRight, X, Sparkles
+  History, DollarSign, BookOpen, Cpu, Sun, Moon, 
+  ArrowRight, X, Sparkles
 } from 'lucide-react'
 
 export default function CommandPalette({ isOpen, onClose, currentTheme, onToggleTheme }) {
@@ -96,16 +96,13 @@ export default function CommandPalette({ isOpen, onClose, currentTheme, onToggle
   )
 
   useEffect(() => {
-    setSelectedIndex(0)
-  }, [query])
-
-  useEffect(() => {
     const handleKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         if (isOpen) onClose()
         else {
           setQuery('')
+          setSelectedIndex(0)
           // Parent handles opening
         }
       }
@@ -161,13 +158,19 @@ export default function CommandPalette({ isOpen, onClose, currentTheme, onToggle
               type="text"
               autoFocus
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setSelectedIndex(0)
+              }}
               placeholder="Search commands, pages, actions... (e.g. New Migration, Schema, Docs)"
               className="w-full bg-transparent py-4 font-sans text-body text-white placeholder-gray-500 focus:outline-none"
             />
             {query && (
               <button 
-                onClick={() => setQuery('')}
+                onClick={() => {
+                  setQuery('')
+                  setSelectedIndex(0)
+                }}
                 className="p-1 text-gray-400 hover:text-white rounded-md mr-2"
               >
                 <X className="w-4 h-4" />

@@ -1,7 +1,6 @@
-import React, { lazy, Suspense } from 'react'
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, useLocation, Navigate } from 'react-router-dom'
 import { AnimatePresence } from 'framer-motion'
-import { Loader } from 'lucide-react'
 import { Toaster } from 'react-hot-toast'
 import { ErrorBoundary } from 'react-error-boundary'
 import PageTransition from './components/PageTransition'
@@ -71,6 +70,7 @@ const Schedules = lazyWithRetry(() => import('./pages/Schedules'))
 const Webhooks = lazyWithRetry(() => import('./pages/Webhooks'))
 const DataMasking = lazyWithRetry(() => import('./pages/DataMasking'))
 const MigrationCompare = lazyWithRetry(() => import('./pages/MigrationCompare'))
+const Backups = lazyWithRetry(() => import('./pages/Backups'))
 
 function AnimatedRoutes() {
   const location = useLocation()
@@ -110,6 +110,7 @@ function AnimatedRoutes() {
               <Route path="webhooks" element={<Webhooks />} />
               <Route path="masking" element={<DataMasking />} />
               <Route path="compare" element={<MigrationCompare />} />
+              <Route path="backups" element={<Backups />} />
               <Route path="demo" element={<Demo />} />
               <Route path="settings/password" element={<ChangePassword />} />
               <Route path="settings/users" element={<RouteGuard requireRole="Admin"><UserManagement /></RouteGuard>} />

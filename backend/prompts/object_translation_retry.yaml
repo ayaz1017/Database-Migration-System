@@ -1,0 +1,26 @@
+name: object_translation_retry
+description: Prompt to re-translate a database object after compile error on target database
+input_variables:
+  - target_dialect
+  - compile_error
+  - source_definition
+  - translated_definition
+default_model_params:
+  temperature: 0.1
+  max_tokens: 2048
+messages:
+  - role: user
+    content: |
+
+      You previously translated a database object to {target_dialect}, but it failed to compile with the following error:
+      {compile_error}
+
+      Original Source Code:
+      {source_definition}
+
+      Your Previous Translation:
+      {translated_definition}
+
+      Please analyze the error and the original source code, and provide a corrected translation for {target_dialect} that resolves this error.
+      Preserve the logic exactly. If you are uncertain, insert a comment "-- TRANSLATION_UNCERTAIN: [explanation]" immediately above the line in question.
+      Output ONLY the corrected SQL code. Do not include markdown block formatting or explanation outside the SQL.

@@ -33,9 +33,13 @@ oracledb==4.0.1
 # AI / LLM
 ollama==0.6.2
 openai==1.50.0
+litellm==1.103.1
+langsmith==0.1.137
+diskcache==5.6.3  # Exact-match local disk caching for LLM responses
 
-# Graph / Schema Analysis
+# Graph / Schema Analysis & Evals
 networkx==3.6.1
+sqlglot==30.21.0  # SQL parsing, AST normalization, and dialect syntax validation for evaluations
 
 # Utilities
 requests==2.34.2

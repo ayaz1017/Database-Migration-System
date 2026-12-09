@@ -1,6 +1,6 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { Database, Zap, Clock, DollarSign } from 'lucide-react'
+import { Database, Clock, DollarSign } from 'lucide-react'
 
 export default function VolumeCalculator() {
   const [rows, setRows] = useState(10) // in millions

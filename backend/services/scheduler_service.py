@@ -8,7 +8,9 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
-DB_FILE = os.environ.get("DB_PATH", os.path.abspath("migrations.db"))
+from backend.database.config import get_db_path, get_sqlite_connection
+
+DB_FILE = get_db_path()
 
 scheduler = AsyncIOScheduler()
 
@@ -31,8 +33,7 @@ async def run_scheduled_migration(schedule_id: str):
     status = "SUCCESS"
     
     try:
-        conn = sqlite3.connect(DB_FILE)
-        conn.row_factory = sqlite3.Row
+        conn = get_sqlite_connection(row_factory=True)
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM scheduled_migrations WHERE id = ?", (schedule_id,))
         row = cursor.fetchone()
@@ -78,7 +79,7 @@ async def run_scheduled_migration(schedule_id: str):
     finally:
         # Update schedule stats in DB
         try:
-            conn = sqlite3.connect(DB_FILE)
+            conn = get_sqlite_connection()
             cursor = conn.cursor()
             if status == "SUCCESS":
                 cursor.execute("""
@@ -142,8 +143,7 @@ def reload_schedules_from_db():
     Loads all active schedules from SQLite and registers them with APScheduler.
     """
     try:
-        conn = sqlite3.connect(DB_FILE)
-        conn.row_factory = sqlite3.Row
+        conn = get_sqlite_connection(row_factory=True)
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM scheduled_migrations WHERE enabled = 1")
         rows = cursor.fetchall()

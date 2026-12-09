@@ -1,6 +1,5 @@
-import React from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { X, Cpu, Server, Activity, ArrowRight } from 'lucide-react'
+import { X, Cpu, Server, ArrowRight } from 'lucide-react'
 
 // Mock details for nodes
 const NODE_DETAILS = {

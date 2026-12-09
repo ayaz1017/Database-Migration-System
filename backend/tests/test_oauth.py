@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 temp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 temp_db_path = temp_db.name
 temp_db.close()
+_prev_db_path = os.environ.get("DB_PATH")
 os.environ["DB_PATH"] = temp_db_path
 
 from backend.main import app, init_db
@@ -26,6 +27,10 @@ client = TestClient(app, follow_redirects=False)
 def setup_test_database():
     init_db()
     yield
+    if _prev_db_path is not None:
+        os.environ["DB_PATH"] = _prev_db_path
+    else:
+        os.environ.pop("DB_PATH", None)
     try:
         if os.path.exists(temp_db_path):
             os.remove(temp_db_path)

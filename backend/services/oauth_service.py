@@ -1,11 +1,12 @@
 import os
 import uuid
 import urllib.parse
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 import httpx
 from jose import jwt, JWTError
 
+from backend.database.config import ensure_dotenv_loaded
 from backend.services.auth_service import (
     SECRET_KEY,
     ALGORITHM,
@@ -14,6 +15,8 @@ from backend.services.auth_service import (
     create_access_token,
     create_refresh_token,
 )
+
+ensure_dotenv_loaded()
 
 # Environment variables
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
@@ -58,7 +61,7 @@ def generate_oauth_state(provider: str, redirect_to: str = "/app") -> str:
         "provider": provider.lower(),
         "redirect_to": clean_redirect,
         "nonce": str(uuid.uuid4()),
-        "exp": datetime.utcnow() + timedelta(minutes=15),
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=15),
     }
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 

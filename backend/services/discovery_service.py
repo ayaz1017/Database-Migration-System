@@ -41,9 +41,8 @@ class DiscoveryService:
 
     def _make_connection(self, host: str, port: int, username: str, password: str, db_type: str, database: str = None) -> object:
         if db_type.lower() == "mssql":
-            h = "127.0.0.1" if str(host).strip().lower() in ("localhost", "::1") else host
-            conn_str = f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={h},{port};UID={username};PWD={password};TrustServerCertificate=yes;"
-            return pyodbc.connect(conn_str)
+            from backend.connectors.mssql import connect_mssql
+            return connect_mssql(host, port, username, password, database)
         elif db_type.lower() == "mysql":
             return self._connect_mysql(host, port, username, password, database)
         elif db_type.lower() in ["postgres", "postgresql"]:
@@ -120,10 +119,8 @@ class DiscoveryService:
     def _list_tables_mssql(
         self, host: str, port: int, username: str, password: str, database: str
     ) -> dict[str, Any]:
-        conn_str = f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={host},{port};UID={username};PWD={password};TrustServerCertificate=yes;"
-        if database:
-            conn_str += f";DATABASE={database}"
-        conn = pyodbc.connect(conn_str)
+        from backend.connectors.mssql import connect_mssql
+        conn = connect_mssql(host, port, username, password, database)
         cursor = conn.cursor()
 
         # Get tables and approximate row counts
@@ -322,11 +319,8 @@ class DiscoveryService:
         database: str,
         table_filter: list = None,
     ) -> dict[str, Any]:
-        conn_str = f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={host},{port};UID={username};PWD={password};TrustServerCertificate=yes;"
-        if database:
-            conn_str += f";DATABASE={database}"
-
-        conn = pyodbc.connect(conn_str)
+        from backend.connectors.mssql import connect_mssql
+        conn = connect_mssql(host, port, username, password, database)
         cursor = conn.cursor()
 
         result = {"databases": [], "schemas": [], "tables": [], "row_counts": {}}
@@ -858,8 +852,6 @@ class DiscoveryService:
         all_object_names: list[str],
         current_name: str,
     ) -> tuple[list[str], list[str]]:
-        import re
-
         if not definition:
             return [], []
 
@@ -941,10 +933,8 @@ class DiscoveryService:
     def _list_objects_mssql(
         self, host: str, port: int, username: str, password: str, database: str
     ) -> dict[str, list[dict[str, Any]]]:
-        conn_str = f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={host},{port};UID={username};PWD={password};TrustServerCertificate=yes;"
-        if database:
-            conn_str += f";DATABASE={database}"
-        conn = pyodbc.connect(conn_str)
+        from backend.connectors.mssql import connect_mssql
+        conn = connect_mssql(host, port, username, password, database)
         cursor = conn.cursor()
 
         result = {"views": [], "procedures": [], "triggers": []}

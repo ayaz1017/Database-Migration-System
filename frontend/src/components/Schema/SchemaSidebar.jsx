@@ -1,15 +1,14 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { X, CheckCircle2, Database, Key, Link as LinkIcon, Code2, ArrowRight, Layers } from 'lucide-react'
 
 export default function SchemaSidebar({ activeNode, edges = [], onClose }) {
-  const [ddlTab, setDdlTab] = useState('target') // 'target' or 'original'
+  const [ddlTab, setDdlTab] = useState('target')
 
   if (!activeNode) return null
 
   const { tableName, dialect, columns = [], ddlOriginal, ddlTarget } = activeNode.data || {}
 
-  // Calculate dependencies from edges
   const upstream = edges
     .filter(e => e.target === activeNode.id)
     .map(e => e.source)
@@ -22,67 +21,69 @@ export default function SchemaSidebar({ activeNode, edges = [], onClose }) {
       initial={{ x: '100%' }}
       animate={{ x: 0 }}
       exit={{ x: '100%' }}
-      transition={{ type: 'spring', damping: 25, stiffness: 250 }}
-      className="fixed top-14 right-0 bottom-0 w-96 bg-bg-panel/95 backdrop-blur-xl border-l border-white/10 shadow-2xl z-40 flex flex-col overflow-hidden"
+      transition={{ duration: 0.18 }}
+      className="fixed top-14 right-0 bottom-0 w-96 bg-[#0b0b0d] border-l border-[#18181b] shadow-2xl z-40 flex flex-col overflow-hidden"
     >
       {/* Header */}
-      <div className="p-5 border-b border-white/10 flex items-center justify-between bg-black/40">
-        <div className="flex items-center space-x-3">
-          <div className="w-9 h-9 rounded-xl bg-accent/15 border border-accent/30 flex items-center justify-center">
-            <Database className="w-5 h-5 text-accent" />
+      <div className="p-4 border-b border-[#18181b] flex items-center justify-between bg-[#0f0f12]">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-md bg-[#141417] border border-[#222226] flex items-center justify-center">
+            <Database className="w-4 h-4 text-[#a1a1aa]" />
           </div>
           <div>
-            <h2 className="font-mono text-body font-semibold text-stark-white tracking-wide">{tableName}</h2>
-            <span className="font-mono text-caption uppercase tracking-wider text-gray-400">{dialect || 'Database Table'}</span>
+            <h2 className="font-mono text-sm font-medium text-[#f4f4f5]">{tableName}</h2>
+            <span className="font-mono text-[11px] uppercase tracking-wider text-[#71717a]">{dialect || 'Database Table'}</span>
           </div>
         </div>
-        
-        <button 
+
+        <button
+          type="button"
           onClick={onClose}
-          className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
+          className="p-1.5 text-[#71717a] hover:text-[#f4f4f5] hover:bg-[#18181b] rounded-md transition-colors cursor-pointer"
         >
-          <X className="w-5 h-5" />
+          <X className="w-4 h-4" />
         </button>
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto p-5 space-y-6">
-        
-        {/* Migration Status */}
+      <div className="flex-1 overflow-y-auto p-5 space-y-6 custom-scrollbar">
         <div className="space-y-2">
-          <span className="font-sans text-caption text-gray-400 uppercase tracking-wider block font-medium">Migration Status</span>
-          <div className="inline-flex items-center space-x-2 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-sans text-caption font-bold">
-            <CheckCircle2 className="w-4 h-4" />
+          <span className="font-mono text-[11px] text-[#71717a] uppercase tracking-wider block">
+            Migration Status
+          </span>
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#10b981]/10 border border-[#10b981]/20 text-[#10b981] font-mono text-xs">
+            <CheckCircle2 className="w-3.5 h-3.5" />
             <span>Ready for Migration</span>
           </div>
         </div>
 
-        {/* Dependencies */}
-        <div className="space-y-3">
-          <span className="font-sans text-caption text-gray-400 uppercase tracking-wider block font-medium">Dependencies</span>
-          
+        <div className="space-y-2.5">
+          <span className="font-mono text-[11px] text-[#71717a] uppercase tracking-wider block">
+            Dependencies
+          </span>
+
           <div className="grid grid-cols-2 gap-3">
-            <div className="p-3 bg-black/30 border border-white/10 rounded-xl space-y-1.5">
-              <span className="font-sans text-caption text-gray-400 uppercase tracking-wider block">Upstream (FK To)</span>
+            <div className="p-3 bg-[#0c0c0e] border border-[#202024] rounded-md space-y-1.5">
+              <span className="font-mono text-[10px] text-[#71717a] uppercase tracking-wider block">Upstream</span>
               {upstream.length === 0 ? (
-                <span className="font-sans text-caption text-gray-500 italic">None</span>
+                <span className="font-mono text-xs text-[#52525b]">None</span>
               ) : (
                 upstream.map(tbl => (
-                  <div key={tbl} className="font-mono text-caption font-bold text-accent-solid flex items-center gap-1">
-                    <Layers className="w-3 h-3" /> {tbl}
+                  <div key={tbl} className="font-mono text-xs text-[#e4e4e7] flex items-center gap-1.5">
+                    <Layers className="w-3 h-3 text-[#71717a]" /> {tbl}
                   </div>
                 ))
               )}
             </div>
 
-            <div className="p-3 bg-black/30 border border-white/10 rounded-xl space-y-1.5">
-              <span className="font-sans text-caption text-gray-400 uppercase tracking-wider block">Downstream (FK From)</span>
+            <div className="p-3 bg-[#0c0c0e] border border-[#202024] rounded-md space-y-1.5">
+              <span className="font-mono text-[10px] text-[#71717a] uppercase tracking-wider block">Downstream</span>
               {downstream.length === 0 ? (
-                <span className="font-sans text-caption text-gray-500 italic">None</span>
+                <span className="font-mono text-xs text-[#52525b]">None</span>
               ) : (
                 downstream.map(tbl => (
-                  <div key={tbl} className="font-mono text-caption font-bold text-accent-solid flex items-center gap-1">
-                    <ArrowRight className="w-3 h-3" /> {tbl}
+                  <div key={tbl} className="font-mono text-xs text-[#e4e4e7] flex items-center gap-1.5">
+                    <ArrowRight className="w-3 h-3 text-[#71717a]" /> {tbl}
                   </div>
                 ))
               )}
@@ -90,61 +91,64 @@ export default function SchemaSidebar({ activeNode, edges = [], onClose }) {
           </div>
         </div>
 
-        {/* Schema Columns Table */}
-        <div className="space-y-3">
-          <span className="font-sans text-caption text-gray-400 uppercase tracking-wider block font-medium">
+        <div className="space-y-2.5">
+          <span className="font-mono text-[11px] text-[#71717a] uppercase tracking-wider block">
             Columns ({columns.length})
           </span>
-          <div className="bg-black/40 border border-white/10 rounded-xl overflow-hidden divide-y divide-white/5">
+          <div className="bg-[#0c0c0e] border border-[#202024] rounded-md overflow-hidden divide-y divide-[#18181b]">
             {columns.map((col, i) => (
-              <div key={i} className="p-2.5 flex items-center justify-between font-mono text-body-sm">
+              <div key={i} className="px-3 py-2 flex items-center justify-between font-mono text-xs">
                 <div className="flex items-center gap-2">
                   {col.isPrimary ? (
-                    <Key className="w-3.5 h-3.5 text-amber-400 shrink-0" title="Primary Key" />
+                    <Key className="w-3 h-3 text-amber-400/80 shrink-0" title="Primary Key" />
                   ) : col.isForeign ? (
-                    <LinkIcon className="w-3.5 h-3.5 text-accent-solid shrink-0" title="Foreign Key" />
+                    <LinkIcon className="w-3 h-3 text-[#71717a] shrink-0" title="Foreign Key" />
                   ) : (
-                    <span className="w-3.5 h-3.5" />
+                    <span className="w-3 h-3" />
                   )}
-                  <span className={col.isPrimary ? 'text-stark-white font-bold' : 'text-white/90'}>
+                  <span className={col.isPrimary ? 'text-[#f4f4f5] font-medium' : 'text-[#d4d4d8]'}>
                     {col.name}
                   </span>
                 </div>
-                <span className="text-gray-400 font-mono text-caption">{col.type}</span>
+                <span className="text-[#71717a] text-[11px]">{col.type}</span>
               </div>
             ))}
           </div>
         </div>
 
-        {/* DDL Snippet Viewer */}
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="font-sans text-caption text-gray-400 uppercase tracking-wider block font-medium flex items-center gap-1.5">
-              <Code2 className="w-4 h-4 text-accent" /> Compiled DDL
+            <span className="font-mono text-[11px] text-[#71717a] uppercase tracking-wider flex items-center gap-1.5">
+              <Code2 className="w-3.5 h-3.5 text-[#a1a1aa]" /> Compiled DDL
             </span>
-            <div className="flex bg-black/40 border border-white/10 rounded-lg p-0.5 font-sans text-caption font-semibold">
+            <div className="inline-flex bg-[#09090b] border border-[#1c1c20] rounded-md p-0.5 font-mono text-[11px]">
               <button
+                type="button"
                 onClick={() => setDdlTab('target')}
-                className={`px-2 py-0.5 rounded font-bold transition-colors ${ddlTab === 'target' ? 'bg-accent text-white' : 'text-gray-400 hover:text-white'}`}
+                className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                  ddlTab === 'target' ? 'bg-[#18181b] text-[#f4f4f5] border border-[#2e2e34]' : 'text-[#71717a] hover:text-[#e4e4e7]'
+                }`}
               >
-                Target DDL
+                Target
               </button>
               <button
+                type="button"
                 onClick={() => setDdlTab('original')}
-                className={`px-2 py-0.5 rounded font-bold transition-colors ${ddlTab === 'original' ? 'bg-accent text-white' : 'text-gray-400 hover:text-white'}`}
+                className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                  ddlTab === 'original' ? 'bg-[#18181b] text-[#f4f4f5] border border-[#2e2e34]' : 'text-[#71717a] hover:text-[#e4e4e7]'
+                }`}
               >
-                Original DDL
+                Source
               </button>
             </div>
           </div>
 
-          <div className="p-3 bg-black/60 border border-white/10 rounded-xl overflow-x-auto">
-            <pre className="text-xs font-mono text-gray-300 whitespace-pre leading-relaxed">
+          <div className="p-3 bg-[#09090b] border border-[#202024] rounded-md overflow-x-auto">
+            <pre className="text-[11px] font-mono text-[#d4d4d8] whitespace-pre leading-relaxed">
               {ddlTab === 'target' ? ddlTarget : ddlOriginal}
             </pre>
           </div>
         </div>
-
       </div>
     </motion.aside>
   )

@@ -1,0 +1,42 @@
+name: oracle_to_mysql_translation
+description: Expert SQL rules for translating Oracle PL/SQL to MySQL
+input_variables:
+  - object_type
+  - object_name
+  - source_definition
+default_model_params:
+  temperature: 0.1
+  max_tokens: 2048
+messages:
+  - role: user
+    content: |
+
+      You are a SQL expert translating Oracle PL/SQL to MySQL. Follow these rules exactly:
+
+      Object Type: {object_type}
+      Object Name: {object_name}
+
+      Source Definition:
+      {source_definition}
+
+      SYNTAX DIFFERENCES:
+      - Oracle CREATE OR REPLACE PROCEDURE → MySQL DROP PROCEDURE IF EXISTS + CREATE PROCEDURE
+      - Oracle IS/AS → MySQL BEGIN
+      - Oracle END procedure_name → MySQL END
+      - Oracle := → MySQL SET var =
+      - Oracle DBMS_OUTPUT.PUT_LINE → MySQL SELECT (or remove if logging only)
+      - Oracle EXCEPTION WHEN → MySQL DECLARE ... HANDLER
+      - Oracle SYSDATE → MySQL NOW()
+      - Oracle NVL(x,y) → MySQL IFNULL(x,y)
+      - Oracle DECODE → MySQL CASE WHEN
+      - Oracle ROWNUM → MySQL LIMIT
+      - Oracle || (concat) → MySQL CONCAT()
+      - Oracle TO_DATE → MySQL STR_TO_DATE
+      - Oracle TO_CHAR → MySQL DATE_FORMAT or CAST(x AS CHAR)
+      - Oracle DUAL table → MySQL FROM DUAL (MySQL supports DUAL) or remove FROM clause
+      - Oracle sequences → MySQL AUTO_INCREMENT (remove sequence references)
+      - Oracle PRAGMA → Remove (no MySQL equivalent)
+      - Oracle %TYPE, %ROWTYPE → Replace with actual data types
+
+      Return ONLY valid MySQL SQL. No explanations.
+      Add DELIMITER $$ before and $$ DELIMITER after for procedures/triggers/functions.

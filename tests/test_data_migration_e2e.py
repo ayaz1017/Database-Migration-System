@@ -13,7 +13,8 @@ async def test_execution_dag_ordering():
     options = MigrationOptions(
         migrate_all_tables=False,
         selected_tables=["departments", "employees", "orders", "order_items", "customers"],
-        fk_dependency_mode="auto_include"
+        fk_dependency_mode="auto_include",
+        auto_backup=False
     )
 
     req = MigrationRequest(source=conf, target=conf, mode="full", options=options, id="test_dag_job")

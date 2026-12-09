@@ -9,26 +9,41 @@ import pyodbc
 
 class MSSQLExecutionEngine:
     def __init__(self, host: str, port: int, username: str, password: str, database: str):
-        self.conn_str = f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={host},{port};UID={username};PWD={password};DATABASE={database};TrustServerCertificate=yes;"
+        from backend.connectors.mssql import build_mssql_conn_str
+        self.host = host
+        self.port = port
+        self.username = username
+        self.password = password
+        self.database = database
+        self.conn_str = build_mssql_conn_str(host, port, database, username, password)
         self._write_conn = None
 
-    def _get_write_conn(self) -> object:
-        import pyodbc
+    def _connect(self, autocommit: bool = False):
+        from backend.connectors.mssql import connect_mssql
+        return connect_mssql(
+            host=self.host,
+            port=self.port,
+            username=self.username,
+            password=self.password,
+            database=self.database,
+            autocommit=autocommit,
+        )
 
+    def _get_write_conn(self) -> object:
         try:
             if self._write_conn is None:
-                self._write_conn = pyodbc.connect(self.conn_str)
+                self._write_conn = self._connect()
             else:
                 self._write_conn.execute("SELECT 1").fetchone()
-        except:
-            self._write_conn = pyodbc.connect(self.conn_str)
+        except Exception:
+            self._write_conn = self._connect()
         return self._write_conn
 
     def get_row_count(self, table_name: str) -> int:
         """
         Get exact row count for a table.
         """
-        conn = pyodbc.connect(self.conn_str)
+        conn = self._connect()
         cursor = conn.cursor()
         cursor.execute(f"SELECT COUNT(*) FROM {table_name}")
         count = cursor.fetchone()[0]
@@ -42,7 +57,7 @@ class MSSQLExecutionEngine:
         Stream rows from a table using server-side cursor.
         NEVER call fetchall().
         """
-        conn = pyodbc.connect(self.conn_str)
+        conn = self._connect()
         cursor = conn.cursor()
         try:
             cursor.execute("SET NOCOUNT ON")

@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Calendar, Clock, Plus, Play, Pause, Trash2, Edit3, CheckCircle2, AlertCircle, RefreshCw, Database, Layers, ArrowRight, Shield, Sparkles } from 'lucide-react'
+import { Calendar, Clock, Plus, Play, Trash2, Edit3, RefreshCw, Database, ArrowRight, Shield, Sparkles } from 'lucide-react'
 import apiClient from '../apiClient'
 import { API_BASE_URL } from '../config'
 import toast from 'react-hot-toast'
@@ -31,14 +31,9 @@ export default function Schedules() {
   const [applyMasking, setApplyMasking] = useState(false)
   const [frequencyPreset, setFrequencyPreset] = useState('1h')
   const [customCron, setCustomCron] = useState('0 0 * * *')
-  const [customIntervalSec, setCustomIntervalSec] = useState(3600)
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
-    fetchSchedules()
-  }, [])
-
-  const fetchSchedules = async () => {
+  const fetchSchedules = useCallback(async () => {
     setLoading(true)
     try {
       const res = await apiClient.fetchWithAuth(`${API_BASE_URL}/api/schedules`)
@@ -54,7 +49,21 @@ export default function Schedules() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    let isCancelled = false
+    const loadSchedules = async () => {
+      await Promise.resolve()
+      if (!isCancelled) {
+        await fetchSchedules()
+      }
+    }
+    loadSchedules()
+    return () => {
+      isCancelled = true
+    }
+  }, [fetchSchedules])
 
   const handleOpenWizard = () => {
     setEditingSchedule(null)
@@ -68,7 +77,6 @@ export default function Schedules() {
     setApplyMasking(false)
     setFrequencyPreset('1h')
     setCustomCron('0 0 * * *')
-    setCustomIntervalSec(3600)
     setWizardOpen(true)
   }
 
@@ -87,7 +95,6 @@ export default function Schedules() {
       setCustomCron(sch.cron_expression || '0 0 * * *')
     } else {
       setFrequencyPreset('1h')
-      setCustomIntervalSec(sch.interval_seconds || 3600)
     }
     setWizardOpen(true)
   }
@@ -157,7 +164,7 @@ export default function Schedules() {
           toast.error('Failed to create schedule')
         }
       }
-    } catch (err) {
+    } catch {
       toast.error('Network error saving schedule')
     } finally {
       setSaving(false)
@@ -175,7 +182,7 @@ export default function Schedules() {
         toast.success(`Schedule ${!sch.enabled ? 'resumed' : 'paused'}`)
         fetchSchedules()
       }
-    } catch (e) {
+    } catch {
       toast.error('Error toggling schedule state')
     }
   }
@@ -190,7 +197,7 @@ export default function Schedules() {
         toast.success('Schedule deleted')
         fetchSchedules()
       }
-    } catch (e) {
+    } catch {
       toast.error('Error deleting schedule')
     }
   }
@@ -207,7 +214,7 @@ export default function Schedules() {
       } else {
         toast.error('Failed to trigger execution')
       }
-    } catch (e) {
+    } catch {
       toast.error('Error executing scheduled migration')
     } finally {
       setRunningId(null)

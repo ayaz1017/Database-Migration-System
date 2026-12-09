@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 
 const OracleSetupGuide = ({ username = 'YOUR_USER' }) => {
   const [isOpen, setIsOpen] = useState(false);

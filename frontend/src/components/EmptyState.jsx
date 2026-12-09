@@ -1,60 +1,57 @@
-import React from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 
-export default function EmptyState({ 
-  icon: Icon, 
-  title, 
-  description, 
-  actionLabel, 
+export default function EmptyState({
+  icon: Icon,
+  title,
+  description,
+  actionLabel,
   onAction,
   secondaryActionLabel,
-  onSecondaryAction 
+  onSecondaryAction,
 }) {
   const shouldReduceMotion = useReducedMotion()
 
   return (
-    <motion.div 
-      initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 15 }}
+    <motion.div
+      initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ type: 'spring', stiffness: 200, damping: 25 }}
-      className="flex flex-col items-center justify-center text-center p-12 bg-bg-panel/40 border border-border-card rounded-2xl max-w-lg mx-auto"
+      transition={{ duration: 0.2 }}
+      className="border border-dashed border-[#242429] rounded-lg bg-[#0b0b0d] py-16 px-6 flex flex-col items-center text-center"
     >
-      <div className="w-16 h-16 rounded-2xl bg-accent-solid/5 border border-accent-border/20 flex items-center justify-center mb-6 relative">
-        {/* Glow effect */}
-        <div className="absolute inset-0 rounded-2xl bg-accent-solid/10 blur-xl opacity-40"></div>
-        {Icon && <Icon className="w-8 h-8 text-accent-solid relative z-10" />}
-      </div>
+      {Icon && (
+        <div className="w-10 h-10 rounded-md bg-[#111114] border border-[#222226] flex items-center justify-center text-[#a1a1aa]">
+          <Icon className="w-5 h-5" />
+        </div>
+      )}
 
-      <h3 className="font-sans text-h4 font-semibold text-stark-white tracking-tight mb-2">
+      <h3 className="mt-4 text-base font-medium text-[#f4f4f5] tracking-[-0.01em]">
         {title}
       </h3>
-      
-      <p className="font-sans text-body-sm text-muted-slate mb-6 leading-relaxed max-w-sm">
+
+      <p className="mt-1 text-sm text-[#71717a] max-w-sm leading-relaxed">
         {description}
       </p>
 
       {(actionLabel || secondaryActionLabel) && (
-        <div className="flex flex-wrap items-center justify-center gap-3">
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
           {actionLabel && (
-            <motion.button
-              whileHover={shouldReduceMotion ? {} : { scale: 1.02 }}
-              whileTap={shouldReduceMotion ? {} : { scale: 0.98 }}
+            <button
+              type="button"
               onClick={onAction}
-              className="px-4 py-2.5 bg-accent-solid hover:bg-accent-hover text-stark-white text-xs font-semibold rounded-lg shadow-lg shadow-accent-glow/20 transition-all focus:outline-none focus:ring-2 focus:ring-accent-solid"
+              className="h-9 px-4 rounded-md bg-[#ffffff] text-[#09090b] text-sm font-medium hover:bg-[#e4e4e7] transition-colors cursor-pointer"
             >
               {actionLabel}
-            </motion.button>
+            </button>
           )}
 
           {secondaryActionLabel && (
-            <motion.button
-              whileHover={shouldReduceMotion ? {} : { scale: 1.02 }}
-              whileTap={shouldReduceMotion ? {} : { scale: 0.98 }}
+            <button
+              type="button"
               onClick={onSecondaryAction}
-              className="px-4 py-2.5 bg-bg-card hover:bg-bg-popover border border-border-card text-muted-slate hover:text-stark-white text-xs font-semibold rounded-lg transition-all focus:outline-none focus:ring-2 focus:ring-border-focus"
+              className="h-9 px-4 rounded-md bg-[#141417] text-[#e4e4e7] border border-[#27272a] hover:border-[#32323a] text-sm font-medium transition-colors cursor-pointer"
             >
               {secondaryActionLabel}
-            </motion.button>
+            </button>
           )}
         </div>
       )}

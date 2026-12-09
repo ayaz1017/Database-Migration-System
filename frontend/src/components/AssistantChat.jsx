@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import apiClient from '../apiClient'
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, X, Send, Minimize2, Maximize2, Bot, Loader2, ArrowRight, AlertTriangle } from 'lucide-react';
+import { Terminal, X, Send, Minimize2, Maximize2, Bot, Loader2, AlertTriangle } from 'lucide-react';
 import { useLocation, Link, useParams } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -14,6 +14,20 @@ const STARTER_QUESTIONS = [
   "How do I migrate Oracle sequences?"
 ];
 
+function getProactiveSuggestions(pathname) {
+  if (pathname === '/app') return ["Summarize my migration activity this week"];
+  if (pathname.includes('/app/report/')) return ["What went wrong in this migration?"];
+  if (pathname.includes('/app/new')) return ["What chunk size should I use for a 2M row table?"];
+  if (pathname.includes('/app/progress/')) return ["Is this migration running at normal speed?"];
+  return [];
+}
+
+function omitNode(props) {
+  const rest = { ...props };
+  delete rest.node;
+  return rest;
+}
+
 export default function AssistantChat() {
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
@@ -22,7 +36,7 @@ export default function AssistantChat() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [sessionId, setSessionId] = useState(null);
   const [suggestedQuestions, setSuggestedQuestions] = useState([]);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [hasOpened, setHasOpened] = useState(false);
   const [chatError, setChatError] = useState(null);
   const [isLongLoading, setIsLongLoading] = useState(false);
   
@@ -31,6 +45,7 @@ export default function AssistantChat() {
   
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
+  const nextMsgIdRef = useRef(0);
 
   // Auto scroll
   const scrollToBottom = () => {
@@ -43,30 +58,11 @@ export default function AssistantChat() {
     }
   }, [messages, isOpen, isMinimized, isStreaming]);
 
-  // Proactive suggestions based on route
-  useEffect(() => {
-    if (messages.length > 0) return; // Only on empty state
-    
-    let proactive = [];
-    const path = location.pathname;
-    
-    if (path === '/app') {
-      proactive = ["Summarize my migration activity this week"];
-    } else if (path.includes('/app/report/')) {
-      proactive = ["What went wrong in this migration?"];
-    } else if (path.includes('/app/new')) {
-      proactive = ["What chunk size should I use for a 2M row table?"];
-    } else if (path.includes('/app/progress/')) {
-      proactive = ["Is this migration running at normal speed?"];
-    }
-
-    if (proactive.length > 0) {
-      setSuggestedQuestions(proactive);
-      if (!isOpen) {
-        setUnreadCount(1);
-      }
-    }
-  }, [location.pathname]);
+  const proactiveSuggestions = messages.length === 0 ? getProactiveSuggestions(location.pathname) : [];
+  const hasUnread = !isOpen && !hasOpened && proactiveSuggestions.length > 0;
+  const displayedSuggestions = suggestedQuestions.length > 0
+    ? suggestedQuestions
+    : (proactiveSuggestions.length > 0 ? proactiveSuggestions : STARTER_QUESTIONS);
 
   const handleSubmit = async (e, overrideText = null) => {
     if (e) e.preventDefault();
@@ -74,7 +70,7 @@ export default function AssistantChat() {
     if (!textToSend || isStreaming) return;
 
     setInput('');
-    const userMsg = { role: 'user', content: textToSend, id: Date.now() };
+    const userMsg = { role: 'user', content: textToSend, id: ++nextMsgIdRef.current };
     setMessages(prev => [...prev, userMsg]);
     setIsStreaming(true);
     setSuggestedQuestions([]);
@@ -84,10 +80,10 @@ export default function AssistantChat() {
       setIsOpen(true);
       setIsMinimized(false);
     }
-    setUnreadCount(0);
+    setHasOpened(true);
 
     // Initial empty assistant message to append to
-    const asstMsgId = Date.now() + 1;
+    const asstMsgId = ++nextMsgIdRef.current;
     setMessages(prev => [...prev, { role: 'assistant', content: '', id: asstMsgId }]);
     
     setIsLongLoading(false);
@@ -106,11 +102,16 @@ export default function AssistantChat() {
       });
 
       if (!response.ok) {
-        let errMsg = 'Assistant unavailable — the AI service is currently unreachable. Check your API key configuration.';
+        let errMsg = `Assistant request failed (HTTP ${response.status}).`;
         try {
           const errData = await response.json();
-          if (errData.message) errMsg = errData.message;
-        } catch(e) {}
+          const detail = errData.detail || errData.message || errData.error;
+          if (detail) {
+            errMsg = typeof detail === 'string' ? detail : JSON.stringify(detail);
+          }
+        } catch {
+          // non-JSON response
+        }
         throw new Error(errMsg);
       }
 
@@ -218,147 +219,152 @@ export default function AssistantChat() {
     }
   };
 
-  // Replace job IDs with markdown links
+  // Replace job IDs (including backticked ones) with markdown links
   const preprocessMarkdown = (content) => {
-    return content.replace(/(mig_\d+)/g, '[$1](/app/report/$1)');
+    return content.replace(/`?(mig_[a-zA-Z0-9_]+)`?/g, '[$1](/app/report/$1)');
   };
 
   const MarkdownComponents = {
-    a: ({node, ...props}) => {
-      const isJobId = props.href?.includes('/app/report/mig_');
+    a: (props) => {
+      const cleanProps = omitNode(props);
+      const isJobId = cleanProps.href?.includes('/app/report/mig_');
       if (isJobId) {
         return (
           <Link 
-            to={props.href} 
-            className="inline-flex items-center px-1.5 py-0.5 mx-1 rounded bg-accent/10 border border-accent/20 text-accent font-mono text-[10px] uppercase font-bold hover:bg-accent hover:text-white transition-colors"
+            to={cleanProps.href} 
+            className="inline-flex items-center px-1.5 py-0.5 mx-1 rounded bg-[#18181b] border border-[#27272a] text-[#f4f4f5] font-mono text-[10px] uppercase font-medium hover:bg-[#27272a] transition-colors"
           >
-            {props.children}
+            {cleanProps.children}
           </Link>
         );
       }
-      return <a {...props} className="text-accent hover:underline" target="_blank" rel="noreferrer" />;
+      return <a {...cleanProps} className="text-[#f4f4f5] underline hover:text-white" target="_blank" rel="noreferrer" />;
     },
-    p: ({node, ...props}) => <p className="mb-2 last:mb-0 leading-relaxed" {...props} />,
-    ul: ({node, ...props}) => <ul className="list-disc pl-4 mb-2 space-y-1" {...props} />,
-    ol: ({node, ...props}) => <ol className="list-decimal pl-4 mb-2 space-y-1" {...props} />,
-    li: ({node, ...props}) => <li className="" {...props} />,
-    code: ({node, inline, ...props}) => 
-      inline 
-        ? <code className="bg-bg-sunken text-accent px-1.5 py-0.5 rounded text-xs font-mono border border-border-default" {...props} />
-        : <pre className="bg-bg-sunken p-2 rounded-md overflow-x-auto text-xs font-mono border border-border-default my-2"><code {...props} /></pre>
+    p: (props) => <p className="mb-2 last:mb-0 leading-relaxed" {...omitNode(props)} />,
+    ul: (props) => <ul className="list-disc pl-4 mb-2 space-y-1" {...omitNode(props)} />,
+    ol: (props) => <ol className="list-decimal pl-4 mb-2 space-y-1" {...omitNode(props)} />,
+    li: (props) => <li className="" {...omitNode(props)} />,
+    table: (props) => (
+      <div className="overflow-x-auto dark-scrollbar my-2 rounded border border-[#202024]">
+        <table className="w-full text-left border-collapse text-xs" {...omitNode(props)} />
+      </div>
+    ),
+    th: (props) => <th className="px-2 py-1.5 bg-[#09090b] border-b border-[#202024] font-mono text-[10px] uppercase text-[#a1a1aa] whitespace-nowrap" {...omitNode(props)} />,
+    td: (props) => <td className="px-2 py-1.5 border-b border-[#18181b] font-mono text-[11px] whitespace-nowrap" {...omitNode(props)} />,
+    code: ({ inline, ...props }) => {
+      const cleanProps = omitNode(props);
+      return inline 
+        ? <code className="bg-[#09090b] text-[#e4e4e7] px-1.5 py-0.5 rounded text-xs font-mono border border-[#202024]" {...cleanProps} />
+        : <pre className="bg-[#09090b] p-2 rounded-md overflow-x-auto text-xs font-mono border border-[#202024] my-2"><code {...cleanProps} /></pre>;
+    }
   };
 
   return (
     <>
       {/* Floating Trigger Button */}
-      <motion.button
-        className={`fixed z-50 flex items-center justify-center rounded-full shadow-xl transition-colors ${
-          isOpen ? 'bg-bg-raised border border-border-default text-text-primary' : 'bg-accent text-white'
-        }`}
-        style={{ bottom: 24, right: 24, width: 56, height: 56 }}
-        animate={isOpen ? {} : {
-          boxShadow: [
-            '0 0 0px rgba(124,58,237,0)',
-            '0 0 20px rgba(124,58,237,0.45)',
-            '0 0 0px rgba(124,58,237,0)'
-          ]
-        }}
-        transition={isOpen ? {} : { duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-        whileHover={{ scale: 1.05 }}
-        whileTap={{ scale: 0.95 }}
+      <button
+        type="button"
+        className="fixed bottom-5 right-5 z-50 h-10 px-3.5 rounded-md bg-[#141417] border border-[#27272a] hover:bg-[#1c1c21] text-xs font-medium text-[#e4e4e7] shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
         onClick={() => {
           if (isOpen && !isMinimized) {
             setIsOpen(false);
           } else {
             setIsOpen(true);
             setIsMinimized(false);
-            setUnreadCount(0);
+            setHasOpened(true);
             setTimeout(() => inputRef.current?.focus(), 100);
           }
         }}
       >
         {isOpen && !isMinimized ? (
-          <X className="w-6 h-6" />
+          <>
+            <X className="w-3.5 h-3.5 text-[#a1a1aa]" />
+            <span>Close</span>
+          </>
         ) : (
-          <div className="relative">
-            <Sparkles className="w-6 h-6" />
-            {unreadCount > 0 && (
-              <span className="absolute -top-1 -right-1 w-3 h-3 bg-success rounded-full border-2 border-white dark:border-[#0a0a0a]"></span>
-            )}
-          </div>
+          <>
+            <Terminal className="w-3.5 h-3.5 text-[#a1a1aa]" />
+            <span>Assistant</span>
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${hasUnread ? 'bg-[#10b981]' : 'bg-[#10b981]/80'}`}
+            />
+          </>
         )}
-      </motion.button>
+      </button>
 
       {/* Chat Panel Overlay */}
       <AnimatePresence>
         {isOpen && (
           <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.95, transformOrigin: 'bottom right' }}
+            initial={{ opacity: 0, y: 12, scale: 0.98, transformOrigin: 'bottom right' }}
             animate={{ 
               opacity: 1, 
-              y: isMinimized ? 0 : 0, 
+              y: 0, 
               scale: 1,
-              height: isMinimized ? 60 : 560
+              height: isMinimized ? 56 : 540
             }}
-            exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-            className="fixed z-40 flex flex-col bg-bg-panel border border-border-default rounded-2xl shadow-2xl overflow-hidden"
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            transition={{ duration: 0.15 }}
+            className="fixed z-40 flex flex-col bg-[#0f0f12] border border-[#202024] rounded-lg shadow-2xl overflow-hidden"
             style={{ 
-              bottom: 96, 
-              right: 24, 
+              bottom: 72, 
+              right: 20, 
               width: 380,
-              maxHeight: 'calc(100vh - 120px)'
+              maxHeight: 'calc(100vh - 100px)'
             }}
           >
             {/* Header */}
             <div 
-              className="flex items-center justify-between px-4 py-3 bg-bg-raised border-b border-border-default cursor-pointer shrink-0"
+              className="flex items-center justify-between px-4 py-3 bg-[#0b0b0d] border-b border-[#18181b] cursor-pointer shrink-0"
               onClick={() => setIsMinimized(!isMinimized)}
             >
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 rounded-full bg-accent/10 flex items-center justify-center border border-accent/20">
-                  <Bot className="w-4.5 h-4.5 text-accent" />
+              <div className="flex items-center space-x-2.5">
+                <div className="w-7 h-7 rounded-md bg-[#141417] flex items-center justify-center border border-[#27272a]">
+                  <Bot className="w-4 h-4 text-[#e4e4e7]" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-display font-black text-text-primary tracking-wide">Flux</h3>
-                  <p className="text-[10px] font-mono text-text-secondary uppercase tracking-wider">AI Migration Assistant</p>
+                  <h3 className="text-xs font-semibold text-[#f4f4f5] tracking-tight">Flux Assistant</h3>
+                  <p className="text-[10px] font-mono text-[#71717a] uppercase tracking-wider">Migration Copilot</p>
                 </div>
               </div>
               <div className="flex items-center space-x-1">
                 <button 
-                  className="p-1.5 text-text-tertiary hover:text-text-primary hover:bg-bg-overlay rounded-md transition-colors"
+                  type="button"
+                  className="p-1.5 text-[#71717a] hover:text-[#f4f4f5] hover:bg-[#141417] rounded-md transition-colors cursor-pointer"
                   onClick={(e) => { e.stopPropagation(); setIsMinimized(!isMinimized); }}
                 >
-                  {isMinimized ? <Maximize2 className="w-4 h-4" /> : <Minimize2 className="w-4 h-4" />}
+                  {isMinimized ? <Maximize2 className="w-3.5 h-3.5" /> : <Minimize2 className="w-3.5 h-3.5" />}
                 </button>
                 <button 
-                  className="p-1.5 text-text-tertiary hover:text-error hover:bg-error-muted rounded-md transition-colors"
+                  type="button"
+                  className="p-1.5 text-[#71717a] hover:text-rose-400 hover:bg-rose-500/10 rounded-md transition-colors cursor-pointer"
                   onClick={(e) => { e.stopPropagation(); setIsOpen(false); }}
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
 
             {/* Scrollable Message Area */}
-            <div className={`flex-1 overflow-y-auto p-4 space-y-4 bg-bg-canvas ${isMinimized ? 'hidden' : 'block'}`}>
+            <div className={`flex-1 overflow-y-auto p-4 space-y-4 bg-[#09090b] dark-scrollbar ${isMinimized ? 'hidden' : 'block'}`}>
               
               {/* Empty State */}
               {messages.length === 0 && (
-                <div className="flex flex-col h-full items-center justify-center text-center px-4 space-y-6 pt-8 pb-4">
-                  <div className="w-12 h-12 rounded-full bg-accent/10 flex items-center justify-center border border-accent/20 mb-2">
-                    <Sparkles className="w-6 h-6 text-accent" />
+                <div className="flex flex-col h-full items-center justify-center text-center px-4 space-y-5 pt-6 pb-4">
+                  <div className="w-10 h-10 rounded-md bg-[#111114] flex items-center justify-center border border-[#222226]">
+                    <Terminal className="w-4 h-4 text-[#a1a1aa]" />
                   </div>
-                  <p className="text-sm text-text-secondary leading-relaxed">
-                    Hi! I'm <strong className="text-text-primary">Flux</strong>, your migration assistant. I can help you understand your migration history, configure new migrations, or answer questions about database migration best practices. What would you like to know?
+                  <p className="text-xs text-[#a1a1aa] leading-relaxed">
+                    Ask about migration history, dialect schema conversion, or chunk sizing.
                   </p>
                   
-                  <div className="flex flex-wrap gap-2 justify-center w-full mt-4">
-                    {(suggestedQuestions.length > 0 ? suggestedQuestions : STARTER_QUESTIONS).map((q, i) => (
+                  <div className="flex flex-wrap gap-2 justify-center w-full">
+                    {displayedSuggestions.map((q, i) => (
                       <button
                         key={i}
+                        type="button"
                         onClick={() => handleSubmit(null, q)}
-                        className="text-xs text-text-secondary bg-bg-raised border border-border-default px-3 py-1.5 rounded-full hover:border-accent hover:text-accent transition-colors text-left"
+                        className="text-xs text-[#d4d4d8] bg-[#0f0f12] border border-[#202024] px-3 py-1.5 rounded-md hover:border-[#32323a] hover:text-white transition-colors text-left cursor-pointer"
                       >
                         {q}
                       </button>
@@ -370,17 +376,17 @@ export default function AssistantChat() {
               {/* Messages */}
               {messages.map((m) => (
                 <div key={m.id} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
-                  <div className="flex items-end space-x-2 max-w-[85%]">
+                  <div className="flex items-end space-x-2 max-w-[85%] min-w-0">
                     {m.role === 'assistant' && (
-                      <div className="w-6 h-6 rounded-full bg-accent/10 flex items-center justify-center border border-accent/20 shrink-0 mb-1">
-                        <Bot className="w-3.5 h-3.5 text-accent" />
+                      <div className="w-6 h-6 rounded-md bg-[#141417] flex items-center justify-center border border-[#27272a] shrink-0 mb-1">
+                        <Bot className="w-3.5 h-3.5 text-[#a1a1aa]" />
                       </div>
                     )}
                     <div 
-                      className={`px-3 py-2.5 rounded-2xl text-[13px] shadow-sm ${
+                      className={`min-w-0 px-3 py-2 rounded-md text-[13px] ${
                         m.role === 'user' 
-                          ? 'bg-accent text-white rounded-br-none' 
-                          : 'bg-bg-raised border border-border-default text-text-primary rounded-bl-none'
+                          ? 'bg-[#18181b] border border-[#27272a] text-[#f4f4f5]' 
+                          : 'bg-[#0f0f12] border border-[#202024] text-[#e4e4e7]'
                       }`}
                     >
                       {m.role === 'user' ? (
@@ -390,18 +396,18 @@ export default function AssistantChat() {
                           {m.content.trim() === '' && isStreaming ? (
                             <div className="flex flex-col space-y-2 py-1">
                               <div className="flex space-x-1">
-                                <motion.div className="w-1.5 h-1.5 bg-text-tertiary rounded-full" animate={{ y: [0, -3, 0] }} transition={{ duration: 0.6, repeat: Infinity, delay: 0 }} />
-                                <motion.div className="w-1.5 h-1.5 bg-text-tertiary rounded-full" animate={{ y: [0, -3, 0] }} transition={{ duration: 0.6, repeat: Infinity, delay: 0.2 }} />
-                                <motion.div className="w-1.5 h-1.5 bg-text-tertiary rounded-full" animate={{ y: [0, -3, 0] }} transition={{ duration: 0.6, repeat: Infinity, delay: 0.4 }} />
+                                <motion.div className="w-1.5 h-1.5 bg-[#71717a] rounded-full" animate={{ y: [0, -3, 0] }} transition={{ duration: 0.6, repeat: Infinity, delay: 0 }} />
+                                <motion.div className="w-1.5 h-1.5 bg-[#71717a] rounded-full" animate={{ y: [0, -3, 0] }} transition={{ duration: 0.6, repeat: Infinity, delay: 0.2 }} />
+                                <motion.div className="w-1.5 h-1.5 bg-[#71717a] rounded-full" animate={{ y: [0, -3, 0] }} transition={{ duration: 0.6, repeat: Infinity, delay: 0.4 }} />
                               </div>
                               {isLongLoading && (
-                                <div className="text-[10px] text-text-tertiary animate-pulse font-mono">
-                                  Waking up local model (this may take a moment)...
+                                <div className="text-[10px] text-[#71717a] animate-pulse font-mono">
+                                  Generating response...
                                 </div>
                               )}
                             </div>
                           ) : m.content.trim() === '' && !isStreaming ? (
-                            <span className="text-text-secondary italic text-xs">I couldn't generate a response. Please try again.</span>
+                            <span className="text-[#a1a1aa] italic text-xs">I couldn't generate a response. Please try again.</span>
                           ) : (
                             <ReactMarkdown 
                               remarkPlugins={[remarkGfm]}
@@ -427,8 +433,9 @@ export default function AssistantChat() {
                   {suggestedQuestions.map((q, i) => (
                     <button
                       key={i}
+                      type="button"
                       onClick={() => handleSubmit(null, q)}
-                      className="text-[11px] text-text-secondary bg-bg-raised border border-border-default px-2.5 py-1.5 rounded-full hover:border-accent hover:text-accent transition-colors flex items-center"
+                      className="text-[11px] text-[#a1a1aa] bg-[#0f0f12] border border-[#202024] px-2.5 py-1.5 rounded-md hover:border-[#32323a] hover:text-white transition-colors flex items-center cursor-pointer"
                     >
                       <span>{q}</span>
                     </button>
@@ -440,7 +447,7 @@ export default function AssistantChat() {
             </div>
 
             {/* Input Area */}
-            <div className={`p-3 bg-bg-raised border-t border-border-default shrink-0 ${isMinimized ? 'hidden' : 'block'}`}>
+            <div className={`p-3 bg-[#0b0b0d] border-t border-[#18181b] shrink-0 ${isMinimized ? 'hidden' : 'block'}`}>
               <form onSubmit={handleSubmit} className="relative flex items-end">
                 <textarea
                   ref={inputRef}
@@ -452,36 +459,37 @@ export default function AssistantChat() {
                     "Ask about your migrations..."
                   }
                   disabled={isStreaming}
-                  className="w-full bg-bg-sunken border border-border-default text-text-primary text-[13px] rounded-xl pl-3 pr-10 py-2.5 min-h-[40px] max-h-[120px] resize-none focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/50 transition-all placeholder:text-text-tertiary disabled:opacity-60 scrollbar-hide"
+                  className="w-full bg-[#09090b] border border-[#202024] focus:border-[#52525b] text-[#f4f4f5] text-[13px] rounded-md pl-3 pr-10 py-2.5 min-h-[40px] max-h-[120px] resize-none focus:outline-none focus-visible:outline-none transition-colors placeholder:text-[#52525b] disabled:opacity-60 scrollbar-hide"
                   style={{ fieldSizing: 'content' }} 
                   rows={1}
                 />
                 <button
                   type="submit"
                   disabled={!input.trim() || isStreaming}
-                  className="absolute right-2 bottom-2 p-1.5 rounded-lg bg-accent text-white hover:bg-accent-hover disabled:opacity-50 disabled:bg-bg-overlay disabled:text-text-tertiary transition-colors"
+                  className="absolute right-2 bottom-2 p-1.5 rounded bg-[#ffffff] text-[#09090b] hover:bg-[#e4e4e7] disabled:opacity-40 disabled:bg-[#18181b] disabled:text-[#52525b] transition-colors cursor-pointer"
                 >
-                  {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                  {isStreaming ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                 </button>
               </form>
               
               {chatError && (
-                <div className="mt-3 p-3 bg-error/10 border border-error/20 rounded-xl flex flex-col space-y-3">
+                <div className="mt-3 p-3 bg-red-500/10 border border-red-500/25 rounded-md flex flex-col space-y-2.5">
                   <div className="flex items-start space-x-2">
-                    <AlertTriangle className="w-4 h-4 text-error shrink-0 mt-0.5" />
-                    <p className="text-xs text-text-primary leading-relaxed">{chatError.message}</p>
+                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                    <p className="text-xs text-red-200 leading-relaxed">{chatError.message}</p>
                   </div>
                   <div className="flex justify-end">
-                    <button 
+                    <button
+                      type="button"
                       onClick={() => handleSubmit(null, chatError.lastInput)}
-                      className="text-[11px] font-medium bg-bg-panel hover:bg-bg-overlay border border-border-default px-3 py-1.5 rounded-lg text-text-secondary transition-colors"
+                      className="text-[11px] font-medium bg-[#141417] hover:bg-[#1c1c21] border border-[#27272a] px-3 py-1 rounded text-[#e4e4e7] transition-colors cursor-pointer"
                     >
                       Retry
                     </button>
                   </div>
                 </div>
               )}
-              <div className="text-[9px] text-text-tertiary text-center mt-2 font-mono uppercase tracking-wider">
+              <div className="text-[9px] text-[#71717a] text-center mt-2 font-mono uppercase tracking-wider">
                 Flux AI • Press Enter to send, Shift+Enter for newline
               </div>
             </div>

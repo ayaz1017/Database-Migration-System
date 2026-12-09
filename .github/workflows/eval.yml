@@ -1,0 +1,71 @@
+name: LLM Evaluation and Regression Gate
+
+on:
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'backend/prompts/**'
+      - 'backend/services/llm_service.py'
+      - 'backend/services/prompt_service.py'
+      - 'backend/services/cache_config.py'
+      - 'backend/agents/**'
+      - 'evals/**'
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'Model identifier for LiteLLM evaluation'
+        required: false
+        default: 'openai/gpt-4o-mini'
+      threshold:
+        description: 'Composite score pass threshold (0.0 - 1.0)'
+        required: false
+        default: '0.85'
+      prompt_tag:
+        description: 'Prompt Hub tag or "local"'
+        required: false
+        default: 'local'
+
+jobs:
+  evaluate:
+    name: Run Golden Dataset Evals
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install pytest sqlglot diskcache
+
+      - name: Run LLMOps Unit Tests
+        run: |
+          pytest backend/tests/test_llm_router.py backend/tests/test_prompt_service.py backend/tests/test_caching.py backend/tests/test_evaluators.py backend/tests/test_eval_runner.py -v
+
+      - name: Run SQL Migration Regression Gate
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
+          LANGCHAIN_TRACING_V2: "true"
+          LANGCHAIN_PROJECT: "database-migration-evals"
+          LLM_CACHE_ENABLED: "false" # Evaluations must strictly bypass caching
+        run: |
+          python -m evals.run_eval \
+            --model "${{ github.event.inputs.model || 'openai/gpt-4o-mini' }}" \
+            --prompt-tag "${{ github.event.inputs.prompt_tag || 'local' }}" \
+            --threshold "${{ github.event.inputs.threshold || '0.85' }}" \
+            --syntax-threshold 0.90
+
+      - name: Upload Evaluation Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: evals/eval_run_*.json

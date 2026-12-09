@@ -16,6 +16,9 @@ RUN apt-get update && apt-get install -y \
     g++ \
     curl \
     libaio1 \
+    postgresql-client \
+    default-mysql-client \
+    gzip \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

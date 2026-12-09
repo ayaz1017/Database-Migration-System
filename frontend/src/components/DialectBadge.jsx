@@ -1,7 +1,6 @@
-import React from 'react'
 import { Database } from 'lucide-react'
 
-export function getDialectDetails(dialect) {
+function getDialectDetails(dialect) {
   const d = (dialect || '').toLowerCase()
   if (d === 'mssql') {
     return {

@@ -5,7 +5,7 @@ from typing import List, Optional
 import sqlite3
 import uuid
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timezone
 
 from backend.services.auth_service import (
     create_access_token,
@@ -118,7 +118,10 @@ def refresh_token(req: RefreshRequest):
         conn.close()
         raise HTTPException(status_code=401, detail="Invalid refresh token")
         
-    if datetime.fromisoformat(token_row["expires_at"]) < datetime.utcnow():
+    expires_at = datetime.fromisoformat(token_row["expires_at"])
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
         cursor.execute("DELETE FROM refresh_tokens WHERE token = ?", (req.refresh_token,))
         conn.commit()
         conn.close()
@@ -195,6 +198,26 @@ def list_users(current_user: dict = Depends(require_admin)):
     users = cursor.fetchall()
     conn.close()
     return [dict(u) for u in users]
+
+# ----------------------------------------------------
+# OAuth Provider Status & Endpoints
+# ----------------------------------------------------
+
+@router.get("/providers")
+def get_oauth_providers():
+    """Return configuration status and callback URLs for supported OAuth providers."""
+    import os
+    return {
+        "google": {
+            "configured": is_google_configured(),
+            "callback_url": os.environ.get("GOOGLE_CALLBACK_URL", "http://localhost:8000/auth/google/callback"),
+        },
+        "github": {
+            "configured": is_github_configured(),
+            "callback_url": os.environ.get("GITHUB_CALLBACK_URL", "http://localhost:8000/auth/github/callback"),
+        },
+    }
+
 
 # ----------------------------------------------------
 # Google OAuth Endpoints

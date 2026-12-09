@@ -9,8 +9,9 @@ _analytics_cache = {
 }
 CACHE_TTL = 60
 
+from backend.database.config import get_sqlite_connection
+
 def get_analytics_summary(days: int = 30, org_id: Optional[str] = None) -> dict[str, Any]:
-    from backend.main import DB_FILE
     global _analytics_cache
     now = time.time()
     
@@ -22,8 +23,7 @@ def get_analytics_summary(days: int = 30, org_id: Optional[str] = None) -> dict[
     if cached_entry and (now - cached_entry['timestamp']) < CACHE_TTL:
         return cached_entry['data']
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    conn = get_sqlite_connection(row_factory=True)
     cursor = conn.cursor()
     
     where_conditions = []

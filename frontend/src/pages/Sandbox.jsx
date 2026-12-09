@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import apiClient from '../apiClient'
-import { Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Database, Play, AlertCircle, CheckCircle, RefreshCw, Code, Info, Terminal } from 'lucide-react'
+import { Play, AlertCircle, CheckCircle, RefreshCw, Code, Info, Terminal } from 'lucide-react'
 import discoverCached from '../assets/discover_cached.json'
 import { API_BASE_URL } from '../config'
 

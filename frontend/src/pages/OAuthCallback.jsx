@@ -1,8 +1,9 @@
-import React, { useEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../context/useAuth'
+import apiClient from '../apiClient'
 
 export default function OAuthCallback() {
   const [searchParams] = useSearchParams()
@@ -41,6 +42,8 @@ export default function OAuthCallback() {
       try {
         localStorage.setItem('access_token', accessToken)
         localStorage.setItem('refresh_token', refreshToken)
+        // Verify the token is accepted before entering the app
+        await apiClient.get('/auth/me')
         if (fetchUser) {
           await fetchUser()
         }
@@ -48,6 +51,8 @@ export default function OAuthCallback() {
         navigate(redirectTarget, { replace: true })
       } catch (err) {
         console.error('Failed to complete OAuth setup:', err)
+        localStorage.removeItem('access_token')
+        localStorage.removeItem('refresh_token')
         toast.error('Session initialization failed. Please log in again.')
         navigate('/login', { replace: true })
       }
@@ -57,13 +62,13 @@ export default function OAuthCallback() {
   }, [searchParams, navigate, fetchUser])
 
   return (
-    <div className="min-h-screen bg-[#0B0B0E] flex flex-col items-center justify-center p-4">
-      <div className="bg-[#121216] border border-zinc-800 rounded-xl p-8 shadow-2xl flex flex-col items-center text-center max-w-sm w-full">
-        <div className="w-12 h-12 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 mb-4">
-          <Loader2 className="w-6 h-6 animate-spin" />
+    <div className="min-h-screen bg-[#09090b] flex flex-col items-center justify-center p-4">
+      <div className="bg-[#0c0c0e] border border-[#202024] rounded-lg p-8 flex flex-col items-center text-center max-w-sm w-full">
+        <div className="w-10 h-10 rounded-md bg-[#111114] border border-[#222226] flex items-center justify-center text-[#f4f4f5] mb-4">
+          <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
         </div>
-        <h2 className="text-sm font-semibold text-white mb-1">Completing Sign-In</h2>
-        <p className="text-xs text-zinc-400">Verifying credentials and preparing your workspace...</p>
+        <h2 className="text-sm font-semibold text-[#f4f4f5] mb-1">Completing Sign-In</h2>
+        <p className="text-xs text-[#71717a]">Verifying credentials and preparing your workspace...</p>
       </div>
     </div>
   )

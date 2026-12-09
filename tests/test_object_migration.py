@@ -20,7 +20,8 @@ def mock_req():
             migrate_data=False,
             migrate_views=True,
             migrate_procedures=True,
-            migrate_triggers=True
+            migrate_triggers=True,
+            auto_backup=False
         )
     )
 

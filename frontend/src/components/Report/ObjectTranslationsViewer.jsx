@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { Eye, Code, Zap, CheckCircle2, AlertTriangle, XCircle, ChevronDown, ChevronUp, Copy, Check } from 'lucide-react'
-import { motion, AnimatePresence } from 'framer-motion'
 
 export default function ObjectTranslationsViewer({ objectTranslations = [] }) {
   const [expandedIndex, setExpandedIndex] = useState(null)
@@ -8,7 +7,7 @@ export default function ObjectTranslationsViewer({ objectTranslations = [] }) {
 
   if (!objectTranslations || objectTranslations.length === 0) {
     return (
-      <div className="glass-panel rounded-2xl p-6 border border-white/10 text-center text-gray-400 font-mono text-xs">
+      <div className="rounded-lg p-8 bg-[#0c0c0e] border border-[#202024] text-center text-[#71717a] font-mono text-xs">
         No non-table database objects (views, procedures, triggers) were selected for this migration.
       </div>
     )
@@ -22,11 +21,15 @@ export default function ObjectTranslationsViewer({ objectTranslations = [] }) {
 
   const getTypeIcon = (type) => {
     switch ((type || '').toLowerCase()) {
-      case 'view': return <Eye className="w-4 h-4 text-sky-400" />
+      case 'view':
+        return <Eye className="w-4 h-4 text-[#a1a1aa]" />
       case 'procedure':
-      case 'function': return <Code className="w-4 h-4 text-purple-400" />
-      case 'trigger': return <Zap className="w-4 h-4 text-amber-400" />
-      default: return <Code className="w-4 h-4 text-gray-400" />
+      case 'function':
+        return <Code className="w-4 h-4 text-[#a1a1aa]" />
+      case 'trigger':
+        return <Zap className="w-4 h-4 text-[#a1a1aa]" />
+      default:
+        return <Code className="w-4 h-4 text-[#a1a1aa]" />
     }
   }
 
@@ -36,69 +39,74 @@ export default function ObjectTranslationsViewer({ objectTranslations = [] }) {
 
     if (status.includes('applied') || status.includes('compiled') || item.approved_by_user) {
       return (
-        <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-caption font-mono font-bold flex items-center gap-1.5">
-          <CheckCircle2 className="w-3.5 h-3.5" />
+        <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-mono font-medium inline-flex items-center gap-1">
+          <CheckCircle2 className="w-3 h-3" />
           APPLIED
         </span>
       )
     }
     if (status.includes('warning') || item.needs_human_review) {
       return (
-        <span className="px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-caption font-mono font-bold flex items-center gap-1.5">
-          <AlertTriangle className="w-3.5 h-3.5" />
+        <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-400 text-[10px] font-mono font-medium inline-flex items-center gap-1">
+          <AlertTriangle className="w-3 h-3" />
           NEEDS REVIEW
         </span>
       )
     }
     if (status.includes('fail') || error) {
       return (
-        <span className="px-2.5 py-1 rounded-full bg-red-500/10 border border-red-500/30 text-red-400 text-caption font-mono font-bold flex items-center gap-1.5">
-          <XCircle className="w-3.5 h-3.5" />
+        <span className="px-2 py-0.5 rounded bg-red-500/10 border border-red-500/20 text-red-400 text-[10px] font-mono font-medium inline-flex items-center gap-1">
+          <XCircle className="w-3 h-3" />
           FAILED
         </span>
       )
     }
     return (
-      <span className="px-2.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/30 text-blue-400 text-caption font-mono font-bold flex items-center gap-1.5">
+      <span className="px-2 py-0.5 rounded bg-[#18181b] border border-[#27272a] text-[#a1a1aa] text-[10px] font-mono font-medium inline-flex items-center gap-1">
         TRANSLATED
       </span>
     )
   }
 
+  const readyCount = objectTranslations.filter(
+    (o) => o.status === 'applied' || o.approved_by_user || o.compile_status === 'Compiled successfully'
+  ).length
+
   return (
-    <div className="glass-panel rounded-2xl p-6 border border-white/10 flex flex-col space-y-4">
-      <div className="flex items-center justify-between">
+    <div className="rounded-lg bg-[#0c0c0e] border border-[#202024] overflow-hidden flex flex-col">
+      <div className="px-5 py-4 border-b border-[#1c1c20] flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-h3 font-bold text-white font-sans">Database Objects Migration</h2>
-          <p className="text-caption font-mono text-gray-400 mt-0.5">
+          <h2 className="text-sm font-semibold text-[#f4f4f5] font-sans">Database Objects Migration</h2>
+          <p className="text-xs font-mono text-[#71717a] mt-0.5">
             {objectTranslations.length} views, procedures, & triggers transpiled and executed
           </p>
         </div>
-        <span className="text-xs font-mono text-purple-300 bg-purple-500/10 px-3 py-1 rounded-full border border-purple-500/30 font-bold">
-          {objectTranslations.filter(o => o.status === 'applied' || o.approved_by_user || o.compile_status === 'Compiled successfully').length} / {objectTranslations.length} Ready
+        <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded border border-emerald-500/20">
+          {readyCount} / {objectTranslations.length} Ready
         </span>
       </div>
 
-      <div className="divide-y divide-white/10 rounded-xl border border-white/10 overflow-hidden bg-black/40">
+      <div className="divide-y divide-[#1c1c20] bg-[#09090b]">
         {objectTranslations.map((item, idx) => {
           const isExpanded = expandedIndex === idx
-          const ddl = item.translated_definition || item.source_definition || ''
           const error = item.translation_error || item.error_detail
 
           return (
-            <div key={idx} className="flex flex-col transition-colors">
-              <div 
+            <div key={idx} className="flex flex-col">
+              <div
                 onClick={() => setExpandedIndex(isExpanded ? null : idx)}
-                className="p-4 flex items-center justify-between cursor-pointer hover:bg-white/[0.03] transition-colors"
+                className="px-5 py-3.5 flex items-center justify-between gap-4 cursor-pointer hover:bg-[#141417]/60 transition-colors"
               >
-                <div className="flex items-center space-x-3">
-                  <div className="p-2 rounded-lg bg-white/5 border border-white/10">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-md bg-[#111114] border border-[#222226] flex items-center justify-center shrink-0">
                     {getTypeIcon(item.object_type)}
                   </div>
-                  <div>
-                    <div className="flex items-center space-x-2">
-                      <span className="font-mono text-sm font-bold text-white">{item.name || item.object_name}</span>
-                      <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-white/5 border border-white/10 text-gray-400">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono text-sm font-medium text-[#f4f4f5]">
+                        {item.name || item.object_name}
+                      </span>
+                      <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#18181b] border border-[#27272a] text-[#a1a1aa]">
                         {item.object_type}
                       </span>
                     </div>
@@ -108,68 +116,72 @@ export default function ObjectTranslationsViewer({ objectTranslations = [] }) {
                   </div>
                 </div>
 
-                <div className="flex items-center space-x-4">
+                <div className="flex items-center gap-3 shrink-0">
                   {getStatusBadge(item)}
-                  <button className="text-gray-400 hover:text-white transition-colors">
-                    {isExpanded ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
+                  <button
+                    type="button"
+                    className="text-[#71717a] hover:text-[#f4f4f5] transition-colors cursor-pointer"
+                    aria-label={isExpanded ? 'Collapse object DDL' : 'Expand object DDL'}
+                  >
+                    {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
-              <AnimatePresence>
-                {isExpanded && (
-                  <motion.div 
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    className="overflow-hidden border-t border-white/10 bg-black/60 p-4 space-y-3"
-                  >
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="flex flex-col space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-mono text-gray-400 uppercase tracking-wider">Source DDL (Original)</span>
+              {isExpanded && (
+                <div className="border-t border-[#1c1c20] bg-[#0c0c0e] p-4 space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="flex flex-col space-y-2">
+                      <span className="text-[11px] font-mono text-[#71717a] uppercase tracking-wider">
+                        Source DDL (Original)
+                      </span>
+                      {item.source_definition ? (
+                        <pre className="p-3.5 rounded-md bg-[#09090b] border border-[#202024] font-mono text-xs text-[#d4d4d8] overflow-x-auto whitespace-pre-wrap leading-relaxed">
+                          {item.source_definition}
+                        </pre>
+                      ) : (
+                        <div className="p-3 rounded-md bg-[#09090b] border border-[#202024] text-[#71717a] font-mono text-xs">
+                          No source definition available.
                         </div>
-                        {item.source_definition ? (
-                          <pre className="p-4 rounded-xl bg-[#09090d] border border-white/10 font-mono text-xs text-blue-200 overflow-x-auto whitespace-pre-wrap leading-relaxed">
-                            {item.source_definition}
-                          </pre>
-                        ) : (
-                          <div className="p-3 rounded-lg bg-gray-500/10 border border-gray-500/20 text-gray-400 font-mono text-xs">
-                            No source definition available.
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex flex-col space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-mono text-gray-400 uppercase tracking-wider">Target SQL / DDL Definition</span>
-                          {item.translated_definition && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                handleCopy(item.translated_definition, idx)
-                              }}
-                              className="px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 text-xs font-mono text-gray-300 border border-white/10 flex items-center space-x-1.5 transition-colors"
-                            >
-                              {copiedIndex === idx ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                              <span>{copiedIndex === idx ? 'Copied' : 'Copy DDL'}</span>
-                            </button>
-                          )}
-                        </div>
-                        {item.translated_definition ? (
-                          <pre className="p-4 rounded-xl bg-[#09090d] border border-white/10 font-mono text-xs text-purple-200 overflow-x-auto whitespace-pre-wrap leading-relaxed">
-                            {item.translated_definition}
-                          </pre>
-                        ) : (
-                          <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-300 font-mono text-xs">
-                            No target DDL generated. {error ? `Error: ${error}` : ''}
-                          </div>
-                        )}
-                      </div>
+                      )}
                     </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+
+                    <div className="flex flex-col space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-mono text-[#71717a] uppercase tracking-wider">
+                          Target SQL / DDL Definition
+                        </span>
+                        {item.translated_definition && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleCopy(item.translated_definition, idx)
+                            }}
+                            className="px-2 py-0.5 rounded bg-[#111114] hover:bg-[#18181b] text-[11px] font-mono text-[#d4d4d8] border border-[#222226] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            {copiedIndex === idx ? (
+                              <Check className="w-3 h-3 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3 h-3 text-[#71717a]" />
+                            )}
+                            <span>{copiedIndex === idx ? 'Copied' : 'Copy DDL'}</span>
+                          </button>
+                        )}
+                      </div>
+                      {item.translated_definition ? (
+                        <pre className="p-3.5 rounded-md bg-[#09090b] border border-[#202024] font-mono text-xs text-emerald-300/90 overflow-x-auto whitespace-pre-wrap leading-relaxed">
+                          {item.translated_definition}
+                        </pre>
+                      ) : (
+                        <div className="p-3 rounded-md bg-red-500/10 border border-red-500/20 text-red-400 font-mono text-xs">
+                          No target DDL generated. {error ? `Error: ${error}` : ''}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )
         })}

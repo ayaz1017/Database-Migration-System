@@ -8,7 +8,9 @@ import asyncio
 import httpx
 import os
 
-DB_FILE = os.environ.get("DB_PATH", os.path.abspath("migrations.db"))
+from backend.database.config import get_db_path, get_sqlite_connection
+
+DB_FILE = get_db_path()
 
 async def deliver_webhook(webhook: dict, event_type: str, payload: dict) -> dict:
     """
@@ -53,7 +55,7 @@ async def deliver_webhook(webhook: dict, event_type: str, payload: dict) -> dict
 
     # Update SQLite database status
     try:
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_sqlite_connection()
         cursor = conn.cursor()
         cursor.execute(
             "UPDATE webhooks SET last_delivery = ?, last_status = ? WHERE id = ?",
@@ -75,8 +77,7 @@ async def trigger_webhooks(org_id: str, event_type: str, payload: dict):
     Queries active webhooks for org_id and delivers payload asynchronously.
     """
     try:
-        conn = sqlite3.connect(DB_FILE)
-        conn.row_factory = sqlite3.Row
+        conn = get_sqlite_connection(row_factory=True)
         cursor = conn.cursor()
         cursor.execute(
             "SELECT * FROM webhooks WHERE enabled = 1 AND (org_id = ? OR org_id = 'default_org')",

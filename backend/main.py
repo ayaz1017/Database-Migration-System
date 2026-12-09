@@ -1,10 +1,12 @@
 from fastapi import FastAPI, WebSocket, HTTPException, BackgroundTasks, Query, Depends
+from fastapi.responses import RedirectResponse
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import uvicorn
 import asyncio
 import os
+import time
 import re
 from dotenv import load_dotenv
 
@@ -14,8 +16,8 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
-dotenv_path = os.path.join(os.path.dirname(__file__), ".env")
-load_dotenv(dotenv_path, override=True)
+from backend.database.config import ensure_dotenv_loaded, get_db_path, get_sqlite_connection
+ensure_dotenv_loaded()
 api_key = os.environ.get("OPENAI_API_KEY")
 if api_key:
     print(f"OpenAI API key loaded: [REDACTED, ends in ...{api_key[-4:]}]")
@@ -31,21 +33,28 @@ from backend.execution.mysql_execution_engine import MySQLExecutionEngine
 from backend.execution.postgres_execution_engine import PostgresExecutionEngine
 from backend.execution.oracle_execution_engine import OracleExecutionEngine
 from backend.routers.auth import router as auth_router
-from backend.services.auth_service import get_current_user
+from backend.routers.backups import router as backups_router
+from backend.routers.assistant import router as assistant_router
+from backend.agents.backup_agent import BackupAgent
+from backend.agents.restore_agent import RestoreAgent
+from backend.services.auth_service import get_current_user, require_admin
 
 app = FastAPI(title="Universal Migration Engine")
 app.include_router(auth_router)
+app.include_router(backups_router)
+app.include_router(assistant_router)
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 ALLOWED_ORIGINS = os.getenv(
     "ALLOWED_ORIGINS",
-    "http://localhost:5173"
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000,http://localhost:5174,http://127.0.0.1:5174"
 ).split(",")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS,
+    allow_origins=[orig.strip() for orig in ALLOWED_ORIGINS if orig.strip()],
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -53,7 +62,7 @@ app.add_middleware(
 
 from backend.services.cache_service import cache
 
-from typing import Dict
+from typing import Dict, Any, Optional, Union
 active_websockets: Dict[str, WebSocket] = {}
 
 import sqlite3
@@ -61,10 +70,10 @@ import json
 import datetime
 
 # SQLite database setup
-DB_FILE = os.environ.get("DB_PATH", "migrations.db")
+DB_FILE = get_db_path()
 
 def init_db():
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_sqlite_connection()
     cursor = conn.cursor()
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS migration_jobs (
@@ -164,14 +173,195 @@ def init_db():
             "INSERT INTO users (id, org_id, email, hashed_password, role) VALUES (?, ?, ?, ?, ?)",
             ("default_admin", "2517228a-aff0-4c0d-9a2c-8e326d00ca9c", "admin@example.com", hashed_pw, "Admin")
         )
+    # Backup & Restore tables
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS backups (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            job_id TEXT,
+            backup_type TEXT NOT NULL,
+            stage TEXT,
+            role TEXT,
+            dialect TEXT,
+            db_type TEXT NOT NULL,
+            db_host TEXT NOT NULL,
+            db_name TEXT NOT NULL,
+            db_username TEXT NOT NULL,
+            status TEXT NOT NULL,
+            backup_path TEXT,
+            backup_size_bytes INTEGER,
+            tables_count INTEGER,
+            rows_count INTEGER,
+            started_at TEXT NOT NULL,
+            completed_at TEXT,
+            duration_seconds REAL,
+            error_detail TEXT,
+            checksum TEXT,
+            notes TEXT
+        )
+    """)
+    cursor.execute("PRAGMA table_info(backups)")
+    backup_cols = [r[1] for r in cursor.fetchall()]
+    if "stage" not in backup_cols:
+        cursor.execute("ALTER TABLE backups ADD COLUMN stage TEXT")
+    if "role" not in backup_cols:
+        cursor.execute("ALTER TABLE backups ADD COLUMN role TEXT")
+    if "dialect" not in backup_cols:
+        cursor.execute("ALTER TABLE backups ADD COLUMN dialect TEXT")
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS restore_jobs (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            backup_id TEXT NOT NULL REFERENCES backups(id),
+            target_db_type TEXT NOT NULL,
+            target_db_host TEXT NOT NULL,
+            target_db_name TEXT NOT NULL,
+            target_db_username TEXT NOT NULL,
+            status TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            completed_at TEXT,
+            duration_seconds REAL,
+            rows_restored INTEGER,
+            tables_restored INTEGER,
+            error_detail TEXT
+        )
+    """)
+
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_backups_org ON backups(org_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_backups_job ON backups(job_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_restore_backup ON restore_jobs(backup_id)")
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS security_audit_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            user_id TEXT,
+            org_id TEXT,
+            ip_address TEXT,
+            details TEXT
+        )
+    """)
+    cursor.execute("PRAGMA table_info(security_audit_log)")
+    audit_cols = [r[1] for r in cursor.fetchall()]
+    if "user_id" not in audit_cols:
+        cursor.execute("ALTER TABLE security_audit_log ADD COLUMN user_id TEXT")
+    if "org_id" not in audit_cols:
+        cursor.execute("ALTER TABLE security_audit_log ADD COLUMN org_id TEXT")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_audit_org ON security_audit_log(org_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_audit_event ON security_audit_log(event_type)")
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS schema_snapshots (
+            id TEXT PRIMARY KEY,
+            job_id TEXT NOT NULL,
+            org_id TEXT NOT NULL,
+            source_db_type TEXT NOT NULL,
+            source_host TEXT NOT NULL,
+            source_database TEXT NOT NULL,
+            snapshot_json TEXT NOT NULL,
+            taken_at TEXT NOT NULL,
+            tables_count INTEGER,
+            columns_count INTEGER
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS schema_drift_checks (
+            id TEXT PRIMARY KEY,
+            snapshot_id TEXT NOT NULL REFERENCES schema_snapshots(id),
+            job_id TEXT NOT NULL,
+            org_id TEXT NOT NULL,
+            checked_at TEXT NOT NULL,
+            drift_detected BOOLEAN NOT NULL,
+            drift_summary_json TEXT,
+            drift_detail_json TEXT,
+            tables_added INTEGER DEFAULT 0,
+            tables_removed INTEGER DEFAULT 0,
+            columns_added INTEGER DEFAULT 0,
+            columns_removed INTEGER DEFAULT 0,
+            columns_modified INTEGER DEFAULT 0,
+            indexes_changed INTEGER DEFAULT 0,
+            constraints_changed INTEGER DEFAULT 0,
+            severity TEXT
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS notifications (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            type TEXT NOT NULL,
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            related_job_id TEXT,
+            related_check_id TEXT,
+            read BOOLEAN DEFAULT FALSE,
+            created_at TEXT NOT NULL
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS masking_rules (
+            id TEXT PRIMARY KEY,
+            table_name TEXT NOT NULL,
+            column_name TEXT NOT NULL,
+            masking_type TEXT NOT NULL,
+            fixed_value TEXT,
+            created_at TEXT NOT NULL
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS webhooks (
+            id TEXT PRIMARY KEY,
+            org_id TEXT DEFAULT 'default_org',
+            url TEXT NOT NULL,
+            events TEXT NOT NULL,
+            secret TEXT NOT NULL,
+            enabled INTEGER DEFAULT 1,
+            created_at TEXT NOT NULL,
+            last_delivery TEXT,
+            last_status TEXT
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS scheduled_migrations (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            cron_expression TEXT,
+            interval_seconds INTEGER,
+            schedule_type TEXT NOT NULL,
+            source_db_type TEXT NOT NULL,
+            source_connection TEXT NOT NULL,
+            target_db_type TEXT NOT NULL,
+            target_connection TEXT NOT NULL,
+            selected_tables TEXT,
+            apply_masking INTEGER DEFAULT 0,
+            enabled INTEGER DEFAULT 1,
+            created_at TEXT NOT NULL,
+            last_run_at TEXT,
+            next_run_at TEXT,
+            run_count INTEGER DEFAULT 0,
+            failure_count INTEGER DEFAULT 0
+        )
+    """)
 
     conn.commit()
     conn.close()
 
 def persist_log(job_id: str, message: dict):
     """Persist a log entry to the migration_logs table."""
+    # Skip high-frequency chunk streaming progress to prevent SQLite write lock contention
+    if message.get("type") == "table_progress" and message.get("status") == "running":
+        return
     try:
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_sqlite_connection()
         cursor = conn.cursor()
         cursor.execute(
             "INSERT INTO migration_logs (job_id, timestamp, level, step, message, metadata) VALUES (?, ?, ?, ?, ?, ?)",
@@ -212,6 +402,7 @@ class MigrationRequest(BaseModel):
     target: ConnectionConfig
     mode: str
     options: MigrationOptions = MigrationOptions()
+    auto_backup: bool | None = None
     id: str | None = None
 
 def get_engine(config: ConnectionConfig):
@@ -253,13 +444,70 @@ async def run_stage(job_id: str, stage_id: str, label: str):
         }, job_id=job_id)
         raise e
 
-async def broadcast_progress(message: dict, job_id: str | None = None):
+migration_metrics: dict[str, dict] = {}
+
+def update_job_metrics(message: dict, job_id: str):
+    if not job_id or not isinstance(message, dict):
+        return
+    metrics = migration_metrics.get(job_id)
+    if not metrics:
+        return
+    
+    table = message.get("table")
+    rows_done = message.get("rows_done")
+    if table and rows_done is not None and "_tables_done" in metrics:
+        metrics["_tables_done"][table] = rows_done
+    
+    total_rows = sum(metrics.get("_tables_total", {}).values())
+    done_rows = sum(metrics.get("_tables_done", {}).values())
+    
+    step = message.get("step")
+    status = message.get("status")
+    
+    if total_rows > 0:
+        calculated = (done_rows / total_rows) * 100.0
+        if status in ("success", "completed") and step == "completion":
+            all_done = all(
+                metrics["_tables_done"].get(t, 0) >= metrics["_tables_total"].get(t, 0)
+                for t in metrics.get("_tables_total", {})
+            )
+            message["overall_progress"] = 100.0 if all_done else min(calculated, 99.9)
+        else:
+            message["overall_progress"] = min(calculated, 99.0)
+    elif status in ("success", "completed") and step == "completion":
+        message["overall_progress"] = 100.0
+
+_last_progress_broadcast: dict[str, float] = {}
+
+async def broadcast_progress(message: Any, job_id: Any = None):
+    # Support both broadcast_progress(message, job_id=...) and broadcast_progress(job_id, message)
+    if isinstance(message, str) and isinstance(job_id, dict):
+        job_id, message = message, job_id
+    elif isinstance(message, str):
+        message = {"type": "log", "message": message}
+
+    if job_id and isinstance(message, dict):
+        update_job_metrics(message, job_id)
+
     # Persist to SQLite (non-blocking via to_thread)
-    if job_id:
+    if job_id and isinstance(message, dict):
         try:
             await asyncio.to_thread(persist_log, job_id, message)
         except Exception:
             pass
+
+    # WebSocket Broadcast Throttling:
+    # Throttle high-frequency running table_progress broadcasts to 200ms per table/worker.
+    # Always allow terminal states ('completed', 'failed', 'done'), stage updates, logs, and errors through.
+    if isinstance(message, dict) and message.get("type") == "table_progress" and message.get("status") == "running":
+        table_key = f"{job_id}:{message.get('table', '')}"
+        now = time.time()
+        last_t = _last_progress_broadcast.get(table_key, 0)
+        rows_done = message.get("rows_done", 0)
+        rows_total = message.get("rows_total", 0)
+        if (now - last_t) < 0.20 and rows_done < rows_total:
+            return
+        _last_progress_broadcast[table_key] = now
     
     for ws in list(active_websockets.values()):
         try:
@@ -322,7 +570,7 @@ def health():
     import subprocess
     import platform
     
-    mssql_driver = "ODBC Driver 17 for SQL Server" in pyodbc.drivers()
+    mssql_driver = any(d in pyodbc.drivers() for d in ["ODBC Driver 18 for SQL Server", "ODBC Driver 17 for SQL Server", "ODBC Driver 13 for SQL Server", "SQL Server"])
     
     pgloader_available = False
     pgloader_mode = "not_found"
@@ -348,12 +596,9 @@ def health():
         "version": "1.0.0"
     }
 
-import time
-
 @app.get("/api/health/llm")
 async def health_llm():
     from backend.services.llm_service import LLMService
-    import os
 
     cache_key = "llm_health"
     cached = cache.get(cache_key)
@@ -378,13 +623,33 @@ migration_start_time = 0
 @app.on_event("startup")
 def cleanup_stale_jobs():
     try:
-        conn = sqlite3.connect(DB_FILE)
+        init_db()
+        conn = get_sqlite_connection()
         cursor = conn.cursor()
         cursor.execute("UPDATE migration_jobs SET status = 'FAILED: Server Restarted' WHERE status = 'IN_PROGRESS' OR status = 'RUNNING'")
         conn.commit()
         conn.close()
     except Exception as e:
         print("Failed to clean up stale jobs on startup:", e)
+
+    # Initialize LLM Cache
+    try:
+        from backend.services.cache_config import init_cache
+        init_cache()
+    except Exception as e:
+        print("Failed to initialize LLM cache:", e)
+
+@app.post("/api/admin/llm-cache/clear")
+def clear_llm_cache_endpoint(current_user: dict = Depends(require_admin)):
+    admin_enabled = os.getenv("ADMIN_ENDPOINTS_ENABLED", "false").lower() in ("true", "1", "yes")
+    if not admin_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="Admin management endpoints are disabled (set ADMIN_ENDPOINTS_ENABLED=true to enable)",
+        )
+    from backend.services.cache_config import clear_cache
+    cleared = clear_cache()
+    return {"status": "success", "message": "LLM cache cleared", "cleared": cleared}
 
 @app.post("/api/migrations/clear_lock")
 def clear_lock():
@@ -396,28 +661,67 @@ def clear_lock():
 def get_raw_conn(conf):
     import pyodbc, psycopg2, mysql.connector, oracledb
     if conf.db_type.lower() == "mssql":
-        def _config(c):
-            c.setdecoding(pyodbc.SQL_CHAR, encoding='utf-8')
-            c.setdecoding(pyodbc.SQL_WCHAR, encoding='utf-8')
-            c.setencoding(encoding='utf-8')
-            return c
-        try:
-            return _config(pyodbc.connect(f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={conf.host},{conf.port};UID={conf.username};PWD={conf.password};DATABASE={conf.database}", autocommit=True))
-        except Exception as e:
-            if conf.host.lower() in ("localhost", "127.0.0.1"):
-                alt_host = "127.0.0.1" if conf.host.lower() == "localhost" else "localhost"
-                return _config(pyodbc.connect(f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={alt_host},{conf.port};UID={conf.username};PWD={conf.password};DATABASE={conf.database}", autocommit=True))
-            raise e
+        from backend.connectors.mssql import connect_mssql
+        return connect_mssql(
+            host=conf.host,
+            port=conf.port,
+            username=conf.username,
+            password=conf.password,
+            database=conf.database,
+            autocommit=True,
+        )
     elif conf.db_type.lower() == "mysql":
+        def _connect_mysql(host_val):
+            cfg = {
+                "host": host_val,
+                "port": conf.port or 3306,
+                "user": conf.username,
+                "password": conf.password,
+                "database": conf.database,
+            }
+            try:
+                return mysql.connector.connect(**cfg, use_pure=False)
+            except Exception:
+                return mysql.connector.connect(**cfg, use_pure=True)
+
         try:
-            return mysql.connector.connect(host=conf.host, port=conf.port, user=conf.username, password=conf.password, database=conf.database)
+            return _connect_mysql(conf.host)
         except Exception as e:
             if conf.host.lower() in ("localhost", "127.0.0.1"):
                 alt_host = "127.0.0.1" if conf.host.lower() == "localhost" else "localhost"
-                return mysql.connector.connect(host=alt_host, port=conf.port, user=conf.username, password=conf.password, database=conf.database)
+                return _connect_mysql(alt_host)
             raise e
     elif conf.db_type.lower() in ["postgres", "postgresql"]:
-        return psycopg2.connect(host=conf.host, port=conf.port, user=conf.username, password=conf.password, dbname=conf.database)
+        db_to_use = getattr(conf, "database", "") or ""
+        try:
+            return psycopg2.connect(host=conf.host, port=conf.port, user=conf.username, password=conf.password, dbname=db_to_use)
+        except Exception as e:
+            if "does not exist" in str(e).lower() and db_to_use:
+                # 1. Try lowercase directly
+                if db_to_use != db_to_use.lower():
+                    try:
+                        conn = psycopg2.connect(host=conf.host, port=conf.port, user=conf.username, password=conf.password, dbname=db_to_use.lower())
+                        conf.database = db_to_use.lower()
+                        return conn
+                    except Exception:
+                        pass
+                # 2. Check pg_database via admin connection for case-insensitive match
+                for admin_db in ["postgres", "template1", ""]:
+                    try:
+                        admin_conn = psycopg2.connect(host=conf.host, port=conf.port, user=conf.username, password=conf.password, dbname=admin_db)
+                        cur = admin_conn.cursor()
+                        cur.execute("SELECT datname FROM pg_database WHERE LOWER(datname) = LOWER(%s) LIMIT 1;", (db_to_use,))
+                        row = cur.fetchone()
+                        cur.close()
+                        admin_conn.close()
+                        if row:
+                            actual_db = row[0]
+                            conf.database = actual_db
+                            return psycopg2.connect(host=conf.host, port=conf.port, user=conf.username, password=conf.password, dbname=actual_db)
+                        break
+                    except Exception:
+                        continue
+            raise e
     elif conf.db_type.lower() == "oracle":
         return oracledb.connect(user=conf.username, password=conf.password, dsn=f"{conf.host}:{conf.port}/{conf.database}")
     else:
@@ -470,6 +774,105 @@ def check_oracle_target_privileges(conn, username: str):
     
     return True
 
+def ensure_target_database_exists(conf):
+    """
+    Ensure the target database exists before schema creation and migration.
+    Handles case-insensitivity (e.g. 'Gordon' vs 'gordon' in PostgreSQL)
+    and automatically creates the target database if it does not exist.
+    """
+    if not conf or not getattr(conf, "database", None) or not str(conf.database).strip():
+        return
+    
+    db_type = conf.db_type.lower()
+    
+    if db_type in ["postgres", "postgresql"]:
+        import psycopg2
+        from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
+        
+        db_name = conf.database.strip()
+        # 1. Direct connection test
+        try:
+            conn = psycopg2.connect(host=conf.host, port=conf.port, user=conf.username, password=conf.password, dbname=db_name)
+            conn.close()
+            return
+        except Exception as e:
+            if "does not exist" not in str(e).lower():
+                return
+
+        # 2. Try lowercase match directly
+        if db_name != db_name.lower():
+            try:
+                conn = psycopg2.connect(host=conf.host, port=conf.port, user=conf.username, password=conf.password, dbname=db_name.lower())
+                conn.close()
+                conf.database = db_name.lower()
+                return
+            except Exception:
+                pass
+
+        # 3. Connect to maintenance db to look up or create
+        for admin_db in ["postgres", "template1", ""]:
+            try:
+                conn = psycopg2.connect(host=conf.host, port=conf.port, user=conf.username, password=conf.password, dbname=admin_db)
+                conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
+                cur = conn.cursor()
+                
+                # Check case-insensitive match
+                cur.execute("SELECT datname FROM pg_database WHERE LOWER(datname) = LOWER(%s) LIMIT 1;", (db_name,))
+                row = cur.fetchone()
+                if row:
+                    conf.database = row[0]
+                    cur.close()
+                    conn.close()
+                    return
+                
+                # If no match exists, create target database
+                safe_db_name = re.sub(r'[^a-zA-Z0-9_]', '', db_name.lower())
+                if safe_db_name:
+                    cur.execute(f'CREATE DATABASE "{safe_db_name}";')
+                    conf.database = safe_db_name
+                cur.close()
+                conn.close()
+                return
+            except Exception:
+                continue
+
+    elif db_type == "mysql":
+        import mysql.connector
+        try:
+            conn = mysql.connector.connect(host=conf.host, port=conf.port, user=conf.username, password=conf.password, database=conf.database)
+            conn.close()
+            return
+        except Exception as e:
+            if "1049" in str(e) or "unknown database" in str(e).lower():
+                try:
+                    conn = mysql.connector.connect(host=conf.host, port=conf.port, user=conf.username, password=conf.password)
+                    cur = conn.cursor()
+                    safe_db_name = re.sub(r'[^a-zA-Z0-9_]', '', conf.database)
+                    if safe_db_name:
+                        cur.execute(f"CREATE DATABASE IF NOT EXISTS `{safe_db_name}`")
+                    cur.close()
+                    conn.close()
+                except Exception:
+                    pass
+
+    elif db_type == "mssql":
+        from backend.connectors.mssql import connect_mssql
+        try:
+            conn = connect_mssql(conf.host, conf.port, conf.username, conf.password, database=conf.database, autocommit=True)
+            conn.close()
+            return
+        except Exception:
+            try:
+                conn = connect_mssql(conf.host, conf.port, conf.username, conf.password, database="master", autocommit=True)
+                cur = conn.cursor()
+                safe_db_name = re.sub(r'[^a-zA-Z0-9_]', '', conf.database)
+                if safe_db_name:
+                    cur.execute(f"IF NOT EXISTS (SELECT * FROM sys.databases WHERE name = '{safe_db_name}') CREATE DATABASE [{safe_db_name}]")
+                cur.close()
+                conn.close()
+            except Exception:
+                pass
+
 def test_connection_config(conf, label: str = "Database"):
     try:
         conn = get_raw_conn(conf)
@@ -505,7 +908,6 @@ def test_db(config: ConnectionConfig):
     return {"status": "success", "message": f"Successfully verified connection to {config.db_type} at {config.host}:{config.port}"}
 
 def clean_ddl(ddl: str, dialect: str = "") -> str:
-    import re
     if not ddl or not ddl.strip():
         return ""
     clean = ddl.strip()
@@ -523,7 +925,6 @@ def clean_ddl(ddl: str, dialect: str = "") -> str:
     return clean.strip()
 
 def execute_mssql_ddl(cursor, ddl: str):
-    import re
     if not ddl or not ddl.strip():
         return
     # Split on GO separator
@@ -544,7 +945,6 @@ def execute_mssql_ddl(cursor, ddl: str):
                 )
 
 def execute_ddl(cursor, ddl: str, dialect: str):
-    import re
     if not ddl or not ddl.strip():
         return
     dialect = dialect.lower()
@@ -633,7 +1033,6 @@ def execute_ddl(cursor, ddl: str, dialect: str):
         cursor.execute(clean_sql)
 
 async def auto_apply_object(obj, translated_ddl: str, cursor, target_config):
-    import re
     obj_name = getattr(obj, "name", str(obj)) if hasattr(obj, "name") else (obj.get("name") if isinstance(obj, dict) else str(obj))
     db_type = getattr(target_config, "db_type", None) or (target_config.get("db_type") if isinstance(target_config, dict) else str(target_config))
 
@@ -700,7 +1099,7 @@ def discover_objects(config: ConnectionConfig):
 
 @app.post("/api/migrations/{job_id}/approve_object")
 async def approve_object(job_id: str, req: ApproveObjectRequest, current_user: dict = Depends(get_current_user)):
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_sqlite_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT full_payload FROM migration_jobs WHERE id = ? AND org_id = ?", (job_id, current_user["org_id"]))
     row = cursor.fetchone()
@@ -817,10 +1216,111 @@ async def approve_object(job_id: str, req: ApproveObjectRequest, current_user: d
     
     return full_payload
 
-async def run_migration_pipeline(req: MigrationRequest, job_id: str):
-    import time
+def _resolve_backup_policy(req: MigrationRequest) -> tuple[bool, bool, bool]:
+    """Return `(run_pre_backup, run_post_backup, skipped_via_env)`."""
+    if os.getenv("SKIP_MIGRATION_BACKUP", "false").lower() in ("true", "1", "yes"):
+        return False, False, True
+
+    explicit_req = getattr(req, "auto_backup", None)
+    if explicit_req is not None:
+        enabled = bool(explicit_req)
+        return enabled, enabled, False
+
+    options = getattr(req, "options", None)
+    if options is None:
+        return True, True, False
+
+    fields_set = getattr(options, "model_fields_set", set())
+    if "auto_backup" in fields_set:
+        enabled = bool(options.auto_backup)
+        return enabled, enabled, False
+
+    if "backup_before_migration" in fields_set or "backup_after_migration" in fields_set:
+        return bool(options.backup_before_migration), bool(options.backup_after_migration), False
+
+    enabled = bool(getattr(options, "auto_backup", True))
+    return enabled, enabled, False
+
+
+async def run_migration_pipeline(req: MigrationRequest, job_id: str, org_id: str = "default_org", user_id: str = "default_admin"):
     start_time = time.time()
+    source_backup_id = None
+    post_backup_id = None
+    options = getattr(req, "options", None)
+
+    pre_backup_requested, post_backup_requested, skipped_via_env = _resolve_backup_policy(req)
+
+    loop = asyncio.get_running_loop()
+
+    def _on_backup_progress(msg: str):
+        print(f"[BACKUP-AGENT] {msg}")
+        try:
+            asyncio.run_coroutine_threadsafe(
+                broadcast_progress({"type": "log", "level": "INFO", "message": msg}, job_id=job_id),
+                loop,
+            )
+        except Exception:
+            pass
+
     try:
+        # Stage 0 (Safety Gate): Pre-migration source backup
+        if pre_backup_requested:
+            backup_cfg = req.source if (not options or getattr(options, "backup_source", True)) else req.target
+            src_dialect = getattr(backup_cfg, "db_type", req.source.db_type)
+            print(f"[MIGRATION-PIPELINE] Starting pre-migration backup ({src_dialect}) for job {job_id}...")
+            await broadcast_progress({
+                "type": "stage_update",
+                "stage": "connect",
+                "status": "running",
+                "step": "pre_backup",
+                "message": f"Backing up source ({src_dialect})...",
+            }, job_id=job_id)
+
+            try:
+                backup_agent = BackupAgent()
+                backup_result = await backup_agent.create_backup(
+                    db_config=backup_cfg,
+                    backup_type="pre_migration",
+                    job_id=job_id,
+                    org_id=org_id,
+                    user_id=user_id,
+                    notes=f"Pre-migration source backup ({src_dialect}) for job {job_id}",
+                    progress_callback=_on_backup_progress,
+                    role="source",
+                    stage="pre_migration",
+                )
+                source_backup_id = backup_result["backup_id"]
+                size_mb = backup_result["size_bytes"] / (1024 * 1024)
+                print(f"[MIGRATION-PIPELINE] Pre-migration backup completed: {size_mb:.2f} MB (ID: {source_backup_id})")
+                await broadcast_progress({
+                    "type": "log",
+                    "level": "SUCCESS",
+                    "message": f"✓ Source backup created: {size_mb:.2f} MB ({backup_result.get('path', '')})",
+                }, job_id=job_id)
+                await broadcast_progress({
+                    "type": "log",
+                    "level": "INFO",
+                    "message": f"  SHA-256: {backup_result['checksum'][:16]}...",
+                }, job_id=job_id)
+            except Exception as b_err:
+                print(f"[MIGRATION-PIPELINE] Pre-migration backup failed (aborting migration): {b_err}")
+                err_detail = f"Pre-migration backup failed (migration aborted): {str(b_err)}"
+                await broadcast_progress({
+                    "type": "log",
+                    "level": "ERROR",
+                    "message": err_detail,
+                }, job_id=job_id)
+                raise RuntimeError(err_detail) from b_err
+        elif skipped_via_env:
+            print("[MIGRATION-PIPELINE] Pre-migration backup skipped via SKIP_MIGRATION_BACKUP env var.")
+            await broadcast_progress({
+                "type": "log",
+                "level": "INFO",
+                "message": "Pre-migration backup skipped (SKIP_MIGRATION_BACKUP=true enabled).",
+            }, job_id=job_id)
+        else:
+            print("[MIGRATION-PIPELINE] Auto-backup disabled. Proceeding directly to connection phase.")
+
         # Step 1: Connect and Pre-Flight Verification
         async with run_stage(job_id, "connect", f"Verifying Connections for Source & Target"):
             # Pre-flight check Source Connection
@@ -828,6 +1328,9 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
             if not ok_src:
                 await broadcast_progress({"step": "error", "status": "failed", "message": err_src}, job_id=job_id)
                 raise RuntimeError(err_src)
+
+            # Ensure Target Database Exists (resolves case-insensitivity like 'Gordon' -> 'gordon' or creates if missing)
+            ensure_target_database_exists(req.target)
 
             # Pre-flight check Target Connection
             ok_tgt, err_tgt = test_connection_config(req.target, label="TARGET")
@@ -899,9 +1402,22 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
             # Step 4: Apply DDL
             target_raw = get_raw_conn(req.target)
             cursor = target_raw.cursor()
+            target_dialect = req.target.db_type.lower()
+            auto_fix_enabled = getattr(req.options, "auto_fix", True) or req.mode in ("full_load", "full", "bulk_snapshot")
+            is_bulk_snapshot = req.mode in ("full_load", "full", "bulk_snapshot")
+
+            table_to_create_stmt = {}
             for stmt in ddl_result["ddl_statements"]:
+                stmt_text = stmt["statement"] if isinstance(stmt, dict) else str(stmt)
+                m = re.search(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([`\"\[]?\w+[`\"\]]?)", stmt_text, re.IGNORECASE)
+                if m:
+                    tname = m.group(1).strip('`"[]')
+                    table_to_create_stmt[tname.lower()] = stmt_text
+
+            for stmt in ddl_result["ddl_statements"]:
+                stmt_text = stmt["statement"] if isinstance(stmt, dict) else str(stmt)
                 try:
-                    cursor.execute(stmt)
+                    cursor.execute(stmt_text)
                     if hasattr(target_raw, "commit"):
                         target_raw.commit()
                 except Exception as e:
@@ -945,8 +1461,140 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
                             await broadcast_progress({"type": "log", "level": "WARN", "message": f"Object already exists on target Oracle (skipping): {error_str}"}, job_id=job_id)
                             continue
 
-                    if "already exists" not in error_msg and "already an object" not in error_msg and "1050" not in error_msg and "2714" not in error_msg:
+                    is_already_exists = (
+                        "already exists" in error_msg 
+                        or "already an object" in error_msg 
+                        or "1050" in error_msg 
+                        or "2714" in error_msg 
+                        or "42p07" in error_msg
+                    )
+                    if not is_already_exists:
                         raise e
+
+            # Schema reconciliation: ensure target tables match source schema if table already existed
+            if auto_fix_enabled:
+                for table_obj in source_schema.get("tables", []):
+                    table_name = table_obj.get("name")
+                    if not table_name:
+                        continue
+                    
+                    clean_table = table_name.strip('`"[]')
+                    target_cols = []
+                    try:
+                        if target_dialect == "mysql":
+                            cursor.execute(f"SHOW COLUMNS FROM `{clean_table}`")
+                            target_cols = [row[0] for row in cursor.fetchall()]
+                        elif target_dialect in ["postgres", "postgresql"]:
+                            cursor.execute(
+                                "SELECT column_name FROM information_schema.columns "
+                                "WHERE table_name = %s AND table_schema = current_schema()",
+                                (clean_table.lower(),),
+                            )
+                            target_cols = [row[0] for row in cursor.fetchall()]
+                            if not target_cols:
+                                cursor.execute(
+                                    "SELECT column_name FROM information_schema.columns WHERE table_name = %s",
+                                    (clean_table.lower(),),
+                                )
+                                target_cols = [row[0] for row in cursor.fetchall()]
+                        elif target_dialect == "mssql":
+                            cursor.execute(
+                                "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = ?",
+                                (clean_table,),
+                            )
+                            target_cols = [row[0] for row in cursor.fetchall()]
+                        elif target_dialect == "oracle":
+                            cursor.execute(
+                                "SELECT COLUMN_NAME FROM USER_TAB_COLS WHERE TABLE_NAME = UPPER(:1)",
+                                (clean_table,),
+                            )
+                            target_cols = [row[0] for row in cursor.fetchall()]
+                    except Exception:
+                        target_cols = []
+
+                    if not target_cols:
+                        continue
+
+                    target_cols_lower = {c.lower(): c for c in target_cols}
+                    source_columns = table_obj.get("columns", [])
+                    missing_cols = [
+                        c for c in source_columns 
+                        if c.get("name", "").lower() not in target_cols_lower
+                    ]
+
+                    if missing_cols:
+                        recreated = False
+                        if is_bulk_snapshot and clean_table.lower() in table_to_create_stmt:
+                            try:
+                                if target_dialect == "mysql":
+                                    cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+                                    cursor.execute(f"DROP TABLE IF EXISTS `{clean_table}`")
+                                    cursor.execute(table_to_create_stmt[clean_table.lower()])
+                                    cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
+                                elif target_dialect in ["postgres", "postgresql"]:
+                                    cursor.execute(f'DROP TABLE IF EXISTS "{clean_table}" CASCADE')
+                                    cursor.execute(table_to_create_stmt[clean_table.lower()])
+                                elif target_dialect == "mssql":
+                                    cursor.execute(f"IF OBJECT_ID('{clean_table}', 'U') IS NOT NULL DROP TABLE [{clean_table}]")
+                                    cursor.execute(table_to_create_stmt[clean_table.lower()])
+                                elif target_dialect == "oracle":
+                                    cursor.execute(f'DROP TABLE "{clean_table}" CASCADE CONSTRAINTS')
+                                    cursor.execute(table_to_create_stmt[clean_table.lower()])
+
+                                if hasattr(target_raw, "commit"):
+                                    target_raw.commit()
+                                recreated = True
+                                await broadcast_progress({
+                                    "type": "log",
+                                    "level": "INFO",
+                                    "message": f"Bulk snapshot: dropped and recreated stale target table '{clean_table}' with full schema."
+                                }, job_id=job_id)
+                            except Exception as drop_err:
+                                if hasattr(target_raw, "rollback"):
+                                    target_raw.rollback()
+                                recreated = False
+
+                        if not recreated:
+                            trans_map = {}
+                            for item in ddl_result.get("translation_log", []):
+                                col_key = item.get("column", "")
+                                if col_key.startswith(f"{table_name}."):
+                                    c_name = col_key.split(".", 1)[1].lower()
+                                    trans_map[c_name] = item.get("to")
+
+                            added_names = []
+                            for mcol in missing_cols:
+                                col_name = mcol.get("name")
+                                target_col_type = trans_map.get(col_name.lower())
+                                if not target_col_type:
+                                    s_type = mcol.get("type", "").upper()
+                                    if "INT" in s_type: target_col_type = "INT"
+                                    elif "NUMERIC" in s_type or "DECIMAL" in s_type: target_col_type = "DECIMAL(18,2)"
+                                    elif "DATE" in s_type: target_col_type = "DATETIME" if target_dialect == "mysql" else "DATE"
+                                    else: target_col_type = "TEXT" if target_dialect in ("mysql", "postgres") else "VARCHAR(255)"
+
+                                try:
+                                    if target_dialect == "mysql":
+                                        cursor.execute(f"ALTER TABLE `{clean_table}` ADD COLUMN `{col_name}` {target_col_type} NULL")
+                                    elif target_dialect in ["postgres", "postgresql"]:
+                                        cursor.execute(f'ALTER TABLE "{clean_table}" ADD COLUMN "{col_name}" {target_col_type}')
+                                    elif target_dialect == "mssql":
+                                        cursor.execute(f"ALTER TABLE [{clean_table}] ADD [{col_name}] {target_col_type} NULL")
+                                    elif target_dialect == "oracle":
+                                        cursor.execute(f'ALTER TABLE "{clean_table}" ADD ("{col_name}" {target_col_type})')
+                                    added_names.append(col_name)
+                                except Exception as alter_err:
+                                    print(f"Warning: Failed to ALTER TABLE {clean_table} ADD COLUMN {col_name}: {alter_err}")
+
+                            if hasattr(target_raw, "commit"):
+                                target_raw.commit()
+                            if added_names:
+                                await broadcast_progress({
+                                    "type": "log",
+                                    "level": "INFO",
+                                    "message": f"Auto-fixed target table '{clean_table}': added missing column(s) {added_names} via ALTER TABLE."
+                                }, job_id=job_id)
+
             target_raw.close()
             
             await broadcast_progress({"type": "stage_details", "ddl_count": len(ddl_result["ddl_statements"])}, job_id=job_id)
@@ -956,15 +1604,13 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
         target_engine = get_engine(req.target)
         
         from backend.execution.transaction_manager import TransactionManager
-        import time
-        import os
         
         async with run_stage(job_id, "data", "Migrating Data"):
             def get_chunk_size(row_count: int) -> int:
                 if not row_count or row_count < 10000: return int(os.environ.get("CHUNK_SIZE_TIER1", 1000))
-                if row_count < 100000: return int(os.environ.get("CHUNK_SIZE_TIER2", 5000))
-                if row_count < 1000000: return int(os.environ.get("CHUNK_SIZE_TIER3", 10000))
-                return int(os.environ.get("CHUNK_SIZE_TIER4", 25000))
+                if row_count < 100000: return int(os.environ.get("CHUNK_SIZE_TIER2", 10000))
+                if row_count < 1000000: return int(os.environ.get("CHUNK_SIZE_TIER3", 50000))
+                return int(os.environ.get("CHUNK_SIZE_TIER4", 100000))
             
             total_inserted = 0
             migrated_tables = set()
@@ -983,7 +1629,7 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
             async def throttled_broadcast(payload):
                 nonlocal last_bcast
                 now = time.time()
-                if payload.get("status") == "done" or (now - last_bcast) > 0.1:
+                if payload.get("status") in ("done", "completed") or (now - last_bcast) >= 0.25:
                     await broadcast_progress(payload, job_id=job_id)
                     last_bcast = now
                 
@@ -1010,6 +1656,10 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
                         await broadcast_progress({"type": "table_progress", "step": "data", "status": "running", "table": table_name, "rows_done": 0, "rows_total": row_count}, job_id=job_id)
                     
                         tm.disable_indexes_for_table(table_name, row_count)
+                    
+                        # Verify target table columns match source schema before streaming
+                        source_cols = [c["name"] for c in table_schema_obj.get("columns", [])]
+                        tm.verify_table_columns(table_name, source_cols, auto_fix=getattr(req.options, "auto_fix", True))
                     
                         if hasattr(source_engine, "stream_table"):
                             if req.source.db_type.lower() == "mysql":
@@ -1062,6 +1712,10 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
                     tm.begin_transaction()
                     tm.disable_indexes_for_table(table_name, row_count)
                 
+                    # Verify target table columns match source schema before streaming
+                    source_cols = [c["name"] for c in table_schema_obj.get("columns", [])]
+                    tm.verify_table_columns(table_name, source_cols, auto_fix=getattr(req.options, "auto_fix", True))
+                
                     chunk_size = get_chunk_size(row_count)
                     if hasattr(worker_src, "stream_table"):
                         if req.source.db_type.lower() == "mysql":
@@ -1082,22 +1736,26 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
                                 stream = worker_src.stream_table(table_name, chunk_size=chunk_size)
                             
                         table_inserted = 0
+                        last_bcast = 0
                         for chunk in stream:
                             inserted = tm.bulk_insert_chunk(table_name, chunk)
                             actual_inserted = len(chunk) if inserted < 0 else inserted
                             table_inserted += actual_inserted
                             
-                            asyncio.run_coroutine_threadsafe(
-                                broadcast_progress({
-                                    "type": "table_progress", 
-                                    "step": "data", 
-                                    "status": "running", 
-                                    "table": table_name, 
-                                    "rows_done": table_inserted, 
-                                    "rows_total": row_count
-                                }, job_id=job_id),
-                                loop
-                            )
+                            now = time.time()
+                            if (now - last_bcast) >= 0.25 or table_inserted >= row_count:
+                                last_bcast = now
+                                asyncio.run_coroutine_threadsafe(
+                                    broadcast_progress({
+                                        "type": "table_progress", 
+                                        "step": "data", 
+                                        "status": "running", 
+                                        "table": table_name, 
+                                        "rows_done": table_inserted, 
+                                        "rows_total": row_count
+                                    }, job_id=job_id),
+                                    loop
+                                )
                         
                     tm.enable_indexes_for_table(table_name)
                     tm.commit()
@@ -1329,6 +1987,9 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
             "tables_migrated": len(source_schema.get("tables", [])),
             "total_rows": total_target_rows,
             "validation_score": score,
+            "source_type": req.source.db_type,
+            "target_type": req.target.db_type,
+            "direction": f"{req.source.db_type.lower()}_to_{req.target.db_type.lower()}",
             "ddl_translation_log": ddl_result.get("translation_log", []),
             "ddl_statements": ddl_result.get("ddl_statements", []),
             "source_sql": source_sql_str,
@@ -1338,12 +1999,53 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
             "object_translations": object_translations,
             "_source_config": req.source.dict(),
             "_target_config": req.target.dict(),
+            "source_backup_id": source_backup_id,
+            "post_backup_id": post_backup_id,
+            "auto_backup": bool(pre_backup_requested or post_backup_requested),
             "timestamp": timestamp
         }
 
+        # Post-migration backup if enabled
+        if post_backup_requested:
+            tgt_dialect = getattr(req.target, "db_type", "")
+            await broadcast_progress({
+                "type": "log",
+                "level": "INFO",
+                "step": "post_backup",
+                "message": f"Backing up converted target ({tgt_dialect})...",
+            }, job_id=job_id)
+
+            try:
+                backup_agent = BackupAgent()
+                post_res = await backup_agent.create_backup(
+                    db_config=req.target,
+                    backup_type="post_migration",
+                    job_id=job_id,
+                    org_id=org_id,
+                    user_id=user_id,
+                    notes=f"Post-migration target snapshot ({tgt_dialect}) for job {job_id}",
+                    progress_callback=_on_backup_progress,
+                    role="target",
+                    stage="post_migration",
+                )
+                post_backup_id = post_res["backup_id"]
+                full_payload["post_backup_id"] = post_backup_id
+                size_mb = post_res["size_bytes"] / (1024 * 1024)
+                await broadcast_progress({
+                    "type": "log",
+                    "level": "SUCCESS",
+                    "message": f"✓ Post-migration backup created: {size_mb:.2f} MB ({post_res.get('path', '')})",
+                }, job_id=job_id)
+            except Exception as pbe:
+                await broadcast_progress({
+                    "type": "log",
+                    "level": "WARN",
+                    "message": f"Post-migration backup failed: {str(pbe)}",
+                }, job_id=job_id)
+
         # Save to SQLite
         try:
-            conn = sqlite3.connect(DB_FILE)
+            conn = get_sqlite_connection()
             cursor = conn.cursor()
             cursor.execute("""
                 UPDATE migration_jobs 
@@ -1372,6 +2074,37 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
     except Exception as e:
         import traceback
         traceback.print_exc()
+
+        # Auto-restore on failure if configured
+        if options and getattr(options, "auto_restore_on_failure", False) and source_backup_id:
+            await broadcast_progress({
+                "type": "log",
+                "level": "WARN",
+                "message": "Migration failed. Auto-restoring source database from backup..."
+            }, job_id=job_id)
+
+            try:
+                restore_agent = RestoreAgent()
+                backup_cfg = req.source if getattr(options, "backup_source", True) else req.target
+                await restore_agent.restore_backup(
+                    backup_id=source_backup_id,
+                    target_config=backup_cfg,
+                    org_id=org_id,
+                    user_id=user_id,
+                    drop_existing=True
+                )
+                await broadcast_progress({
+                    "type": "log",
+                    "level": "SUCCESS",
+                    "message": "Source database restored successfully ✓"
+                }, job_id=job_id)
+            except Exception as restore_err:
+                await broadcast_progress({
+                    "type": "log",
+                    "level": "ERROR",
+                    "message": f"Auto-restore failed: {str(restore_err)}"
+                }, job_id=job_id)
+
         await broadcast_progress({"step": "error", "status": "failed", "message": str(e)}, job_id=job_id)
         
         duration = time.time() - start_time
@@ -1394,6 +2127,8 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
             "source_type": src_type,
             "target_type": tgt_type,
             "direction": direction_str,
+            "source_backup_id": source_backup_id,
+            "post_backup_id": post_backup_id,
             "validation_report": {
                 "validation_score": 0,
                 "tables": [],
@@ -1412,7 +2147,7 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
         }
 
         try:
-            conn = sqlite3.connect(DB_FILE)
+            conn = get_sqlite_connection()
             cursor = conn.cursor()
             cursor.execute("""
                 UPDATE migration_jobs 
@@ -1436,7 +2171,6 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str):
 @app.post("/api/migrate")
 async def migrate(req: MigrationRequest, current_user: dict = Depends(get_current_user)):
     global is_migrating, migration_start_time
-    import time
     
     if is_migrating:
         if time.time() - migration_start_time > 1800:
@@ -1453,7 +2187,7 @@ async def migrate(req: MigrationRequest, current_user: dict = Depends(get_curren
     
     # Insert IN_PROGRESS initial record
     try:
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_sqlite_connection()
         cursor = conn.cursor()
         cursor.execute("""
             INSERT INTO migration_jobs (id, org_id, user_id, source_db, target_db, status, tables_migrated, rows_migrated, duration, timestamp, full_payload)
@@ -1480,10 +2214,14 @@ async def migrate(req: MigrationRequest, current_user: dict = Depends(get_curren
     cache.invalidate_tag("history")
 
     try:
-        result = await run_migration_pipeline(req, job_id)
+        result = await run_migration_pipeline(req, job_id, org_id=org_id, user_id=user_id)
         if result.get("status") == "failed":
             raise HTTPException(status_code=500, detail=result)
         return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
     finally:
         is_migrating = False
         migration_start_time = 0
@@ -1500,7 +2238,7 @@ async def get_migration_history(
         return cached
 
     def _query():
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_sqlite_connection()
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         # Total count for pagination
@@ -1537,7 +2275,7 @@ async def get_migration_history(
 async def get_migration_job(job_id: str, current_user: dict = Depends(get_current_user)):
     """Summary endpoint — returns top-level stats without heavy arrays."""
     def _query():
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_sqlite_connection()
         cursor = conn.cursor()
         cursor.execute("SELECT full_payload FROM migration_jobs WHERE id = ? AND org_id = ?", (job_id, current_user["org_id"]))
         row = cursor.fetchone()
@@ -1569,7 +2307,7 @@ async def get_migration_job(job_id: str, current_user: dict = Depends(get_curren
 async def get_migration_job_details(job_id: str, current_user: dict = Depends(get_current_user)):
     """Full payload including object_translations and per-table validation."""
     def _query():
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_sqlite_connection()
         cursor = conn.cursor()
         cursor.execute("SELECT full_payload FROM migration_jobs WHERE id = ? AND org_id = ?", (job_id, current_user["org_id"]))
         row = cursor.fetchone()
@@ -1595,7 +2333,7 @@ async def get_migration_logs(
 ):
     """Cursor-based paginated log retrieval for a migration job."""
     def _query():
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_sqlite_connection()
         conn.row_factory = sqlite3.Row
         c = conn.cursor()
         # Verify job belongs to user's org
@@ -1642,7 +2380,7 @@ async def websocket_endpoint(websocket: WebSocket, migration_id: str):
     # Immediately replay past logs/stage events for this migration_id so late/reconnected clients catch up
     try:
         def _get_history():
-            conn = sqlite3.connect(DB_FILE)
+            conn = get_sqlite_connection()
             c = conn.cursor()
             c.execute("SELECT metadata FROM migration_logs WHERE job_id = ? ORDER BY log_id ASC", (migration_id,))
             rows = c.fetchall()
