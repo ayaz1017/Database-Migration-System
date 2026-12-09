@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 import pytest
 
 from backend.agents.backup_agent import BackupAgent
@@ -265,3 +266,43 @@ async def test_mssql_backup_sets_timeout_on_connection_not_cursor(tmp_path, monk
     assert res["rows_count"] == 1
     assert Path(res["path"]).exists()
     assert any(c.timeout == 30 for c in created_conns)
+
+
+@pytest.mark.asyncio
+async def test_backup_agent_records_timezone_aware_utc_timestamps(tmp_path, monkeypatch):
+    from datetime import datetime as dt
+
+    monkeypatch.setenv("BACKUP_DIR", str(tmp_path / "backups"))
+    out_file = tmp_path / "backups" / "job_tz" / "pre_mysql.sql"
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    out_file.write_text("-- snapshot\n", encoding="utf-8")
+
+    async def fake_run_dialect_backup(dialect, connection_config, output_path, progress_callback=None):
+        return {
+            "path": str(out_file),
+            "tables_count": 1,
+            "rows_count": 0,
+            "sha256": "a" * 64,
+        }
+
+    with patch("backend.agents.backup_agent.run_dialect_backup", side_effect=fake_run_dialect_backup):
+        agent = BackupAgent()
+        res = await agent.create_backup(
+            db_config=DBConfig(
+                db_type="mysql",
+                host="localhost",
+                port=3306,
+                username="root",
+                password="pwd",
+                database="test_db",
+            ),
+            backup_type="pre_migration",
+            job_id="job_tz",
+        )
+
+    parsed_created = dt.fromisoformat(res["created_at"])
+    assert parsed_created.tzinfo is not None
+
+    row = await db.fetchone("SELECT started_at, completed_at FROM backups WHERE id = ?", [res["backup_id"]])
+    assert dt.fromisoformat(row["started_at"]).tzinfo is not None
+    assert dt.fromisoformat(row["completed_at"]).tzinfo is not None

@@ -33,3 +33,4 @@ data/*.db
 *.db-journal
 uploads/
 scratch/
+evals/eval_run_*.json

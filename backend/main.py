@@ -578,10 +578,12 @@ def health():
     
     if os_name == "windows":
         try:
-            res = subprocess.run(["wsl", "which", "pgloader"], capture_output=True, text=True)
+            res = subprocess.run(["wsl", "which", "pgloader"], capture_output=True, text=True, timeout=3)
             if res.returncode == 0 and res.stdout.strip():
                 pgloader_available = True
                 pgloader_mode = "wsl_pgloader"
+        except subprocess.TimeoutExpired:
+            pgloader_mode = "timeout"
         except Exception:
             pass
     elif shutil.which("pgloader"):
@@ -609,8 +611,9 @@ async def health_llm():
 
     try:
         service = LLMService()
+        model_name = service.primary_model
         await service.generate_response("Respond with OK")
-        result = {"llm_available": True, "error": None, "model": model_name}
+        result = {"llm_available": True, "error": None, "model": service.last_model_used or model_name}
     except Exception as e:
         result = {"llm_available": False, "error": str(e), "model": model_name}
 

@@ -7,7 +7,7 @@ import os
 import re
 import shutil
 import uuid
-from datetime import datetime as dt
+from datetime import datetime as dt, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 from structlog import get_logger
@@ -52,7 +52,7 @@ class BackupAgent:
         records persistent metadata in SQLite.
         """
         backup_id = backup_id or str(uuid.uuid4())
-        started_at = dt.utcnow()
+        started_at = dt.now(timezone.utc)
         effective_org = org_id or "default_org"
         effective_user = user_id or "default_admin"
         effective_stage = stage or backup_type
@@ -140,7 +140,8 @@ class BackupAgent:
                 )
 
             checksum = result.get("sha256") or self._checksum_file(backup_file_path)
-            duration = (dt.utcnow() - started_at).total_seconds()
+            completed_at = dt.now(timezone.utc)
+            duration = (completed_at - started_at).total_seconds()
             resolved_path = str(backup_file_path.resolve())
 
             await db.execute(
@@ -164,7 +165,7 @@ class BackupAgent:
                     size_bytes,
                     result.get("tables_count", 0),
                     result.get("rows_count", 0),
-                    dt.utcnow().isoformat(),
+                    completed_at.isoformat(),
                     duration,
                     checksum,
                     effective_stage,
@@ -209,7 +210,7 @@ class BackupAgent:
                     completed_at = ?
                 WHERE id = ?
                 """,
-                [err_msg, dt.utcnow().isoformat(), backup_id],
+                [err_msg, dt.now(timezone.utc).isoformat(), backup_id],
             )
 
             await async_log_security_audit(
@@ -317,7 +318,7 @@ class BackupAgent:
                 "metadata": {
                     "db_type": "postgres",
                     "database": config.database,
-                    "exported_at": dt.utcnow().isoformat(),
+                    "exported_at": dt.now(timezone.utc).isoformat(),
                     "format": "fluxline_json_dump",
                 },
                 "tables": {},
@@ -482,7 +483,7 @@ password="{config.password}"
                 "metadata": {
                     "db_type": "mysql",
                     "database": config.database,
-                    "exported_at": dt.utcnow().isoformat(),
+                    "exported_at": dt.now(timezone.utc).isoformat(),
                     "format": "fluxline_json_dump",
                 },
                 "tables": {},
@@ -640,7 +641,7 @@ password="{config.password}"
                 "metadata": {
                     "db_type": "mssql",
                     "database": config.database,
-                    "exported_at": dt.utcnow().isoformat(),
+                    "exported_at": dt.now(timezone.utc).isoformat(),
                     "format": "fluxline_json_dump",
                 },
                 "tables": {},
@@ -783,7 +784,7 @@ password="{config.password}"
                 "metadata": {
                     "db_type": "oracle",
                     "database": config.database,
-                    "exported_at": dt.utcnow().isoformat(),
+                    "exported_at": dt.now(timezone.utc).isoformat(),
                     "format": "fluxline_json_dump",
                 },
                 "tables": {},

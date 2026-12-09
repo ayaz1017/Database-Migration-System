@@ -234,3 +234,41 @@ def test_litellm_router_acompletion_signature_integrity():
         "Router._acompletion must be an async coroutine function"
     )
 
+
+@pytest.mark.asyncio
+async def test_health_llm_reports_active_primary_model(monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.main import app, cache
+
+    cache.invalidate_tag("llm_health")
+    monkeypatch.setenv("LLM_PRIMARY_MODEL", "ollama/llama3.1:8b")
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-4o-mini")
+
+    with patch("backend.services.llm_service.LLMService.generate_response", new_callable=AsyncMock, side_effect=RuntimeError("Ollama down")):
+        client = TestClient(app)
+        res = client.get("/api/health/llm")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["llm_available"] is False
+        assert body["model"] == "ollama/llama3.1:8b"
+
+    cache.invalidate_tag("llm_health")
+
+
+def test_health_handles_wsl_timeout_cleanly():
+    import subprocess
+    from fastapi.testclient import TestClient
+    from backend.main import app
+
+    with patch("platform.system", return_value="Windows"), patch(
+        "subprocess.run", side_effect=subprocess.TimeoutExpired(cmd=["wsl", "which", "pgloader"], timeout=3)
+    ) as mock_run:
+        client = TestClient(app)
+        res = client.get("/health")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["status"] == "ok"
+        assert body["pgloader_available"] is False
+        assert body["pgloader_mode"] == "timeout"
+        assert mock_run.call_args.kwargs.get("timeout") == 3
+
