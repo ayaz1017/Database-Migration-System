@@ -1,51 +1,81 @@
-# Render Blueprint Configuration
-# This file automates the deployment of both the FastAPI backend and React frontend.
-
+# Render production blueprint. Map app.example.com and api.example.com to the
+# static site and API service under the same parent domain before enabling auth.
 services:
-  # 1. FastAPI Backend
   - type: web
-    name: fluxline-backend
-    env: python
+    name: fluxline-api
+    runtime: python
     region: oregon
     rootDir: .
-    buildCommand: cd backend && pip install -r requirements.txt
-    startCommand: cd backend && uvicorn main:app --host 0.0.0.0 --port $PORT
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    disk:
+      name: fluxline-data
+      mountPath: /var/data
+      sizeGB: 20
     envVars:
       - key: ENVIRONMENT
         value: production
       - key: LOG_LEVEL
         value: INFO
-      # The database path. SQLite is ephemeral on Render's free tier,
-      # but Render supports persisting data if you upgrade to a paid disk.
       - key: DB_PATH
-        value: /opt/render/project/src/backend/data/fluxline.db
-      # Add your OpenAI API key in the Render Dashboard securely!
-      - key: OPENAI_API_KEY
-        sync: false
+        value: /var/data/fluxline.db
+      - key: BACKUP_DIR
+        value: /var/data/backups
       - key: JWT_SECRET_KEY
         generateValue: true
-      - key: DEFAULT_ADMIN_PASSWORD
-        value: admin123
-      # Automatically set CORS origins to the frontend URL dynamically during build
+      - key: ALLOW_PUBLIC_SIGNUP
+        value: "false"
       - key: ALLOWED_ORIGINS
-        value: '*'
+        sync: false
+      - key: DB_HOST_ALLOWLIST
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: GOOGLE_CALLBACK_URL
+        sync: false
+      - key: GITHUB_CALLBACK_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: BACKUP_S3_BUCKET
+        sync: false
+      - key: BACKUP_S3_REGION
+        sync: false
+      - key: BACKUP_S3_ENDPOINT_URL
+        sync: false
+      - key: BACKUP_S3_PREFIX
+        value: fluxline
+      - key: BACKUP_S3_SSE
+        value: AES256
+      - key: BACKUP_S3_INTERVAL_HOURS
+        value: "24"
+      - key: BACKUP_S3_KMS_KEY_ID
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
 
-  # 2. React Frontend
   - type: web
-    name: fluxline-frontend
-    env: static
+    name: fluxline-app
+    runtime: static
     region: oregon
     rootDir: .
-    buildCommand: cd frontend && npm install && npm run build
-    staticPublishPath: ./frontend/dist
+    buildCommand: cd frontend && npm ci && npm run build
+    staticPublishPath: frontend/dist
     envVars:
       - key: VITE_API_URL
         sync: false
       - key: VITE_WS_URL
         sync: false
-
     routes:
-      # Redirect all unknown routes to index.html for React Router
       - type: rewrite
         source: /*
         destination: /index.html

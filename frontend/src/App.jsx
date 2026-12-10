@@ -66,7 +66,7 @@ const ChangePassword = lazyWithRetry(() => import('./pages/ChangePassword'))
 const ForgotPassword = lazyWithRetry(() => import('./pages/ForgotPassword'))
 const OAuthCallback = lazyWithRetry(() => import('./pages/OAuthCallback'))
 const UserManagement = lazyWithRetry(() => import('./pages/UserManagement'))
-const Schedules = lazyWithRetry(() => import('./pages/Schedules'))
+const Schedules = import.meta.env.DEV ? lazyWithRetry(() => import('./pages/Schedules')) : null
 const Webhooks = lazyWithRetry(() => import('./pages/Webhooks'))
 const DataMasking = lazyWithRetry(() => import('./pages/DataMasking'))
 const MigrationCompare = lazyWithRetry(() => import('./pages/MigrationCompare'))
@@ -106,7 +106,7 @@ function AnimatedRoutes() {
               <Route path="progress/:id" element={<MigrationProgress />} />
               <Route path="report/:id" element={<MigrationReport />} />
               <Route path="history" element={<MigrationHistory />} />
-              <Route path="schedules" element={<Schedules />} />
+              <Route path="schedules" element={Schedules ? <Schedules /> : <Navigate to="/app" replace />} />
               <Route path="webhooks" element={<Webhooks />} />
               <Route path="masking" element={<DataMasking />} />
               <Route path="compare" element={<MigrationCompare />} />

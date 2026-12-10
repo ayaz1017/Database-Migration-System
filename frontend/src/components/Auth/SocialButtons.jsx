@@ -18,19 +18,22 @@ const GithubIcon = () => (
   </svg>
 )
 
-// eslint-disable-next-line no-unused-vars
 export default function SocialButtons({ mode = 'Sign In' }) {
   const [loadingProvider, setLoadingProvider] = useState(null)
   const [providers, setProviders] = useState(null)
+  const [statusUnavailable, setStatusUnavailable] = useState(false)
 
   useEffect(() => {
     let isCancelled = false
-    fetch(`${API_BASE_URL}/auth/providers`)
+    fetch(`${API_BASE_URL}/auth/providers`, { credentials: 'include' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!isCancelled && data) setProviders(data)
+        else if (!isCancelled) setStatusUnavailable(true)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!isCancelled) setStatusUnavailable(true)
+      })
     return () => {
       isCancelled = true
     }
@@ -42,7 +45,7 @@ export default function SocialButtons({ mode = 'Sign In' }) {
     setLoadingProvider(provider)
 
     try {
-      const response = await fetch(`${API_BASE_URL}/auth/${providerKey}/url`)
+      const response = await fetch(`${API_BASE_URL}/auth/${providerKey}/url`, { credentials: 'include' })
       const data = await response.json().catch(() => ({}))
 
       if (!response.ok) {
@@ -64,45 +67,63 @@ export default function SocialButtons({ mode = 'Sign In' }) {
     }
   }
 
-  return (
-    <div className="grid grid-cols-2 gap-3 w-full">
-      <button
-        type="button"
-        onClick={() => handleOAuthLogin('Google')}
-        disabled={loadingProvider !== null}
-        className="w-full h-9 flex items-center justify-center gap-2 px-3 bg-[#111114] hover:bg-[#18181b] border border-[#222226] rounded-md active:scale-[0.98] transition-all duration-150 text-xs font-medium text-[#e4e4e7] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer min-w-0"
-      >
-        {loadingProvider === 'Google' ? (
-          <>
-            <Loader2 className="w-3.5 h-3.5 text-[#a1a1aa] animate-spin shrink-0" />
-            <span className="truncate">Connecting...</span>
-          </>
-        ) : (
-          <>
-            <GoogleIcon />
-            <span className="truncate">Google</span>
-          </>
-        )}
-      </button>
+  const anyProviderConfigured = providers?.google?.configured || providers?.github?.configured
+  const statusMessage = statusUnavailable
+    ? 'Unable to check social sign-in availability. Refresh the page to try again.'
+    : providers && !anyProviderConfigured
+      ? `${mode} with Google and GitHub is unavailable until configured by the administrator.`
+      : null
 
-      <button
-        type="button"
-        onClick={() => handleOAuthLogin('GitHub')}
-        disabled={loadingProvider !== null}
-        className="w-full h-9 flex items-center justify-center gap-2 px-3 bg-[#111114] hover:bg-[#18181b] border border-[#222226] rounded-md active:scale-[0.98] transition-all duration-150 text-xs font-medium text-[#e4e4e7] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer min-w-0"
-      >
-        {loadingProvider === 'GitHub' ? (
-          <>
-            <Loader2 className="w-3.5 h-3.5 text-[#a1a1aa] animate-spin shrink-0" />
-            <span className="truncate">Connecting...</span>
-          </>
-        ) : (
-          <>
-            <GithubIcon />
-            <span className="truncate">GitHub</span>
-          </>
-        )}
-      </button>
+  const isProviderAvailable = (provider) => providers?.[provider.toLowerCase()]?.configured === true
+
+  return (
+    <div className="w-full">
+      <div className="grid grid-cols-2 gap-3 w-full">
+        <button
+          type="button"
+          onClick={() => handleOAuthLogin('Google')}
+          disabled={loadingProvider !== null || !isProviderAvailable('Google')}
+          title={isProviderAvailable('Google') ? 'Continue with Google' : 'Google sign-in is not configured'}
+          className="w-full h-9 flex items-center justify-center gap-2 px-3 bg-[#111114] hover:bg-[#18181b] border border-[#222226] rounded-md active:scale-[0.98] transition-all duration-150 text-xs font-medium text-[#e4e4e7] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer min-w-0"
+        >
+          {loadingProvider === 'Google' ? (
+            <>
+              <Loader2 className="w-3.5 h-3.5 text-[#a1a1aa] animate-spin shrink-0" />
+              <span className="truncate">Connecting...</span>
+            </>
+          ) : (
+            <>
+              <GoogleIcon />
+              <span className="truncate">Google</span>
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleOAuthLogin('GitHub')}
+          disabled={loadingProvider !== null || !isProviderAvailable('GitHub')}
+          title={isProviderAvailable('GitHub') ? 'Continue with GitHub' : 'GitHub sign-in is not configured'}
+          className="w-full h-9 flex items-center justify-center gap-2 px-3 bg-[#111114] hover:bg-[#18181b] border border-[#222226] rounded-md active:scale-[0.98] transition-all duration-150 text-xs font-medium text-[#e4e4e7] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer min-w-0"
+        >
+          {loadingProvider === 'GitHub' ? (
+            <>
+              <Loader2 className="w-3.5 h-3.5 text-[#a1a1aa] animate-spin shrink-0" />
+              <span className="truncate">Connecting...</span>
+            </>
+          ) : (
+            <>
+              <GithubIcon />
+              <span className="truncate">GitHub</span>
+            </>
+          )}
+        </button>
+      </div>
+      {statusMessage && (
+        <p role="status" className="mt-2 text-center text-[11px] text-[#71717a]">
+          {statusMessage}
+        </p>
+      )}
     </div>
   )
 }

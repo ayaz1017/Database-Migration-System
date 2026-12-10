@@ -16,11 +16,11 @@ slowapi==0.1.10
 
 # Data Validation
 pydantic==2.13.4
-pydantic-settings==2.14.1
+pydantic-settings==2.14.2
 python-dotenv==1.2.2
 
 # Authentication
-python-jose[cryptography]==3.5.0
+PyJWT[crypto]==2.15.1
 passlib[bcrypt]==1.7.4
 bcrypt==4.0.1
 
@@ -32,10 +32,10 @@ oracledb==4.0.1
 
 # AI / LLM
 ollama==0.6.2
-openai==1.50.0
+openai==2.20.0
 litellm==1.103.1
-langsmith==0.1.137
-diskcache==5.6.3  # Exact-match local disk caching for LLM responses
+langsmith==0.8.18
+diskcache-community==5.8.5  # SafeDisk-backed exact-match local LLM cache
 
 # Graph / Schema Analysis & Evals
 networkx==3.6.1
@@ -48,4 +48,5 @@ websockets==15.0.1
 faker==33.3.1
 httpx==0.28.1
 apscheduler==3.11.0
+boto3==1.44.22
 

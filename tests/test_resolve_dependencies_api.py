@@ -1,11 +1,29 @@
 import pytest
 from fastapi.testclient import TestClient
-from backend.main import app
+from backend.main import app, init_db
 from backend.agents.schema_agent import SchemaAgent
+from backend.database.config import get_sqlite_connection
+from backend.services.auth_service import create_access_token, get_password_hash
 
-client = TestClient(app)
+@pytest.fixture
+def authenticated_client():
+    init_db()
+    org_id, user_id = "root-dependency-test-org", "root-dependency-test-user"
+    conn = get_sqlite_connection()
+    try:
+        conn.execute("INSERT OR REPLACE INTO organizations (id, name) VALUES (?, ?)", (org_id, "Dependency Test Org"))
+        conn.execute(
+            "INSERT OR REPLACE INTO users (id, org_id, email, hashed_password, role) VALUES (?, ?, ?, ?, ?)",
+            (user_id, org_id, "dependency-test@example.invalid", get_password_hash("test-only-password"), "Admin"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    token = create_access_token(data={"sub": user_id, "org_id": org_id, "role": "Admin"})
+    client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    return client
 
-def test_resolve_dependencies_api_pass_through():
+def test_resolve_dependencies_api_pass_through(authenticated_client):
     # Mock data
     all_tables_metadata = [
         {
@@ -39,7 +57,7 @@ def test_resolve_dependencies_api_pass_through():
     
     try:
         # Call the API
-        response = client.post(
+        response = authenticated_client.post(
             "/api/discover/resolve_dependencies",
             json={
                 "config": {

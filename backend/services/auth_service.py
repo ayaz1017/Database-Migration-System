@@ -1,13 +1,15 @@
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Any, Union
-from jose import jwt, JWTError
+import jwt
+from jwt import InvalidTokenError as JWTError
 from passlib.context import CryptContext
 from pydantic import BaseModel
 import sqlite3
 import uuid
-from fastapi import HTTPException, status, Depends
-from fastapi.security import OAuth2PasswordBearer
+from fastapi import HTTPException, status, Depends, Request
+from fastapi.security import OAuth2PasswordBearer, HTTPBearer, HTTPAuthorizationCredentials
+import secrets
 
 
 from backend.database.config import ensure_dotenv_loaded, get_db_path, get_sqlite_connection
@@ -15,11 +17,20 @@ from backend.database.config import ensure_dotenv_loaded, get_db_path, get_sqlit
 ensure_dotenv_loaded()
 
 def get_secret_key() -> str:
-    return (
+    secret = (
         os.environ.get("SECRET_KEY")
         or os.environ.get("JWT_SECRET_KEY")
-        or "super_secret_dev_key_only_for_testing"
     )
+    environment = os.getenv("ENVIRONMENT", os.getenv("ENV", "development")).lower()
+    if not secret:
+        if environment not in {"development", "dev", "test", "testing", "local"}:
+            raise RuntimeError("SECRET_KEY or JWT_SECRET_KEY must be set outside development/test mode")
+        return "super_secret_dev_key_only_for_testing"
+    if environment not in {"development", "dev", "test", "testing", "local"} and secret in {
+        "super_secret_dev_key_only_for_testing", "secret", "changeme", "changeme123"
+    }:
+        raise RuntimeError("SECRET_KEY/JWT_SECRET_KEY is a known development default")
+    return secret
 
 SECRET_KEY = get_secret_key()
 ALGORITHM = "HS256"
@@ -30,7 +41,7 @@ REFRESH_TOKEN_EXPIRE_DAYS = 7
 DB_FILE = get_db_path()
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return pwd_context.verify(plain_password, hashed_password)
@@ -76,7 +87,8 @@ def verify_token(token: str) -> Optional[dict]:
 def get_db():
     return get_sqlite_connection(row_factory=True)
 
-def get_current_user(token: str = Depends(oauth2_scheme)):
+def get_current_user(request: Request, bearer: Optional[str] = Depends(oauth2_scheme)):
+    token = bearer or request.cookies.get("access_token")
     payload = verify_token(token)
     if not payload:
         raise HTTPException(

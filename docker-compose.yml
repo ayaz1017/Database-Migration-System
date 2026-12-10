@@ -82,6 +82,15 @@ services:
       - BACKUP_DIR=/app/data/backups
       - BACKUP_RETENTION_DAYS=30
       - BACKUP_MAX_STORAGE_GB=50
+      - BACKUP_S3_BUCKET=${BACKUP_S3_BUCKET:-}
+      - BACKUP_S3_REGION=${BACKUP_S3_REGION:-}
+      - BACKUP_S3_ENDPOINT_URL=${BACKUP_S3_ENDPOINT_URL:-}
+      - BACKUP_S3_PREFIX=${BACKUP_S3_PREFIX:-fluxline}
+      - BACKUP_S3_SSE=${BACKUP_S3_SSE:-AES256}
+      - BACKUP_S3_INTERVAL_HOURS=${BACKUP_S3_INTERVAL_HOURS:-24}
+      - BACKUP_S3_KMS_KEY_ID=${BACKUP_S3_KMS_KEY_ID:-}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       
       # Ollama — points to ollama service
       - OLLAMA_BASE_URL=http://ollama:11434
@@ -89,15 +98,17 @@ services:
       - LLM_PROVIDER=ollama
       
       # Auth
-      - SECRET_KEY=${SECRET_KEY:-${JWT_SECRET_KEY}}
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
+      - SECRET_KEY=${SECRET_KEY:-}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-}
       - JWT_ALGORITHM=HS256
       - ACCESS_TOKEN_EXPIRE_MINUTES=30
       - REFRESH_TOKEN_EXPIRE_DAYS=7
       
-      # Admin defaults (change these!)
-      - DEFAULT_ADMIN_EMAIL=${DEFAULT_ADMIN_EMAIL:-admin@fluxline.local}
-      - DEFAULT_ADMIN_PASSWORD=${DEFAULT_ADMIN_PASSWORD:-changeme123}
+      - ALLOW_PUBLIC_SIGNUP=${ALLOW_PUBLIC_SIGNUP:-true}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-}
+      - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-}
       
       # Performance
       - MAX_PARALLEL_TABLES=4
@@ -107,14 +118,14 @@ services:
       - CHUNK_SIZE_SMALL=1000
       
       # CORS — allow frontend
-      - ALLOWED_ORIGINS=http://localhost:3000,http://frontend:80
+      - ALLOWED_ORIGINS=http://localhost:3000,http://localhost:5173,http://frontend:80
       
       # Environment
-      - ENVIRONMENT=production
+      - ENVIRONMENT=${ENVIRONMENT:-development}
       - LOG_LEVEL=INFO
     healthcheck:
       test: ["CMD", "curl", "-f",
-        "http://localhost:8000/api/health"]
+        "http://localhost:8000/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -128,9 +139,8 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        # Pass API URL at build time
-        - VITE_API_URL=http://localhost:8000
-        - VITE_WS_URL=ws://localhost:8000
+        - VITE_API_URL=${VITE_API_URL:-}
+        - VITE_WS_URL=${VITE_WS_URL:-}
     container_name: fluxline-frontend
     restart: unless-stopped
     depends_on:

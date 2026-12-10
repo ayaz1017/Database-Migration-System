@@ -49,6 +49,7 @@ async def test_view_applied_directly_no_gate(mock_sqlite, mock_get_db_conn, mock
     mock_schema_agent_instance.analyze_ddl = AsyncMock(return_value={"tables": []})
     
     mock_trans_agent_instance = mock_trans_agent.return_value
+    mock_trans_agent_instance.validate_target_dialect.return_value = (True, "")
     mock_trans_agent_instance.translate_view = AsyncMock(return_value=TranslationResult(
         object_name="vw_test",
         object_type="view",
@@ -97,15 +98,18 @@ async def test_apply_failure_continues_to_next_object(mock_sqlite, mock_get_db_c
     mock_schema_agent_instance.analyze_ddl = AsyncMock(return_value={"tables": []})
     
     mock_trans_agent_instance = mock_trans_agent.return_value
+    mock_trans_agent_instance.validate_target_dialect.return_value = (True, "")
     mock_trans_agent_instance.translate_view = AsyncMock(side_effect=[
         TranslationResult(
             object_name="vw_test_1", object_type="view",
             translated_definition="CREATE VIEW vw_test_1 AS SELECT * FROM test;",
+            needs_human_review=False,
             uncertain_lines=[], translation_error=None
         ),
         TranslationResult(
             object_name="vw_test_2", object_type="view",
             translated_definition="CREATE VIEW vw_test_2 AS SELECT * FROM test;",
+            needs_human_review=False,
             uncertain_lines=[], translation_error=None
         )
     ])
@@ -150,6 +154,7 @@ async def test_translation_failure_continues(mock_sqlite, mock_get_db_conn, mock
     mock_schema_agent_instance.analyze_ddl = AsyncMock(return_value={"tables": []})
     
     mock_trans_agent_instance = mock_trans_agent.return_value
+    mock_trans_agent_instance.validate_target_dialect.return_value = (True, "")
     mock_trans_agent_instance.translate_view = AsyncMock(return_value=TranslationResult(
         object_name="vw_test_fail", object_type="view",
         translated_definition=None, uncertain_lines=[], translation_error="LLM timeout"

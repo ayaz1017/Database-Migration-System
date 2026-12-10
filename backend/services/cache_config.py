@@ -76,6 +76,13 @@ def init_cache(force_refresh: bool = False) -> Optional[Cache]:
     if _active_cache is not None and not force_refresh:
         return _active_cache
 
+    if force_refresh and _diskcache_store is not None:
+        try:
+            _diskcache_store.close()
+        except Exception:
+            pass
+        _diskcache_store = None
+
     if not is_cache_enabled():
         logger.info("LLM caching is disabled (LLM_CACHE_ENABLED=false).")
         litellm.cache = None
@@ -90,15 +97,14 @@ def init_cache(force_refresh: bool = False) -> Optional[Cache]:
         if cache_type == "disk":
             disk_dir = os.getenv("LLM_DISK_CACHE_DIR", str(DEFAULT_DISK_CACHE_DIR))
             Path(disk_dir).mkdir(parents=True, exist_ok=True)
-            import diskcache
-            _diskcache_store = diskcache.Cache(disk_dir)
-            _active_cache = Cache(
-                type="disk",
-                disk_cache_dir=disk_dir,
-                default_in_memory_ttl=ttl_seconds,
-            )
-            litellm.cache = _active_cache
-            logger.info("Initialized exact-match disk cache at %s (TTL: %ss)", disk_dir, ttl_seconds)
+            import diskcache_community
+            safe_disk = diskcache_community.SafeDisk.with_options(on_error="miss")
+            _diskcache_store = diskcache_community.Cache(disk_dir, disk=safe_disk)
+            # LiteLLM's disk backend uses pickle-backed `diskcache`; our exact
+            # response cache already handles these calls with JSON and SafeDisk.
+            _active_cache = None
+            litellm.cache = None
+            logger.info("Initialized SafeDisk exact-match cache at %s (TTL: %ss)", disk_dir, ttl_seconds)
 
         elif cache_type == "redis":
             redis_url = os.getenv("REDIS_URL")
@@ -171,6 +177,13 @@ def get_cached_response(cache_key: str) -> Optional[Any]:
         if _diskcache_store is not None:
             val = _diskcache_store.get(cache_key)
             if val is not None:
+                if isinstance(val, str):
+                    try:
+                        from litellm import ModelResponse
+                        return ModelResponse(**json.loads(val))
+                    except Exception:
+                        logger.warning("Ignoring malformed cached LLM response for key: %s", cache_key)
+                        return None
                 logger.debug("LLM Cache HIT (disk) for key: %s", cache_key)
                 return val
         elif _active_cache is not None:
@@ -207,7 +220,14 @@ def set_cached_response(cache_key: str, response: Any, ttl: Optional[float] = No
 
     try:
         if _diskcache_store is not None:
-            _diskcache_store.set(cache_key, response, expire=ttl_val)
+            if hasattr(response, "model_dump"):
+                payload = response.model_dump(mode="json")
+            elif isinstance(response, dict):
+                payload = response
+            else:
+                raise TypeError("SafeDisk cache accepts JSON-serializable LLM response models only")
+            serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+            _diskcache_store.set(cache_key, serialized, expire=ttl_val)
             logger.debug("Cached response (disk) for key: %s (TTL: %ss)", cache_key, ttl_val)
         elif _active_cache is not None:
             _active_cache.add_cache(cache_key, response, ttl=ttl_val)

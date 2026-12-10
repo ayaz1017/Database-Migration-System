@@ -1,132 +1,52 @@
-const API_BASE = import.meta.env.VITE_API_URL !== undefined 
-  ? import.meta.env.VITE_API_URL 
-  : (typeof window !== 'undefined' && window.location && (window.location.port === '5173' || window.location.port === '3000') ? '' : 'http://localhost:8000');
+import { API_BASE_URL } from './config'
 
 class ApiClient {
-  constructor() {
-    this.isRefreshing = false;
-    this.refreshSubscribers = [];
-  }
+  csrfToken = null
+  csrfExpiresAt = 0
+  csrfPending = null
 
-  subscribeTokenRefresh(cb) {
-    this.refreshSubscribers.push(cb);
-  }
-
-  onRefreshed(token) {
-    this.refreshSubscribers.map(cb => cb(token));
-    this.refreshSubscribers = [];
+  async getCsrfToken() {
+    if (this.csrfToken && Date.now() < this.csrfExpiresAt) return this.csrfToken
+    if (!this.csrfPending) {
+      this.csrfPending = fetch(`${API_BASE_URL}/auth/csrf`, { credentials: 'include' })
+        .then((response) => response.ok ? response.json() : Promise.reject(new Error('Unable to initialize session security')))
+        .then(({ csrf_token }) => { this.csrfToken = csrf_token; this.csrfExpiresAt = Date.now() + 50 * 60 * 1000; return csrf_token })
+        .finally(() => { this.csrfPending = null })
+    }
+    return this.csrfPending
   }
 
   async fetchWithAuth(url, options = {}) {
-    let token = localStorage.getItem('access_token');
-    let headers = {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    };
-    
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+    const method = (options.method || 'GET').toUpperCase()
+    const headers = { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...options.headers }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) headers['X-CSRF-Token'] = await this.getCsrfToken()
+    const finalUrl = url.startsWith('http') ? url : `${API_BASE_URL}${url}`
+    let response = await fetch(finalUrl, { ...options, method, headers, credentials: 'include' })
+    if (response.status === 401 && !options._retried && !url.includes('/auth/refresh') && !url.includes('/auth/login')) {
+      const csrf = await this.getCsrfToken()
+      const refreshed = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: '{}',
+      })
+      if (refreshed.ok) response = await fetch(finalUrl, { ...options, method, headers, credentials: 'include', _retried: true })
+      else if (typeof window !== 'undefined') window.location.href = '/login'
     }
-    
-    // Check if body is FormData, if so let browser set Content-Type
-    if (options.body instanceof FormData) {
-      delete headers['Content-Type'];
-    }
-
-    const finalUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
-    let response;
-    try {
-      response = await fetch(finalUrl, {
-        ...options,
-        headers,
-      });
-    } catch (netErr) {
-      console.error(`[ApiClient] Network request failed for ${finalUrl}:`, netErr);
-      throw netErr;
-    }
-
-    if (response.status === 401 && !options._retry) {
-      options._retry = true;
-      const refreshToken = localStorage.getItem('refresh_token');
-      
-      if (!refreshToken) {
-        window.location.href = '/login';
-        return response;
-      }
-
-      if (this.isRefreshing) {
-        return new Promise((resolve) => {
-          this.subscribeTokenRefresh((newToken) => {
-            headers['Authorization'] = `Bearer ${newToken}`;
-            resolve(fetch(finalUrl, { ...options, headers }));
-          });
-        });
-      }
-
-      this.isRefreshing = true;
-      try {
-        const res = await fetch(`${API_BASE}/auth/refresh`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: refreshToken }),
-        });
-
-        if (!res.ok) {
-          throw new Error('Refresh failed');
-        }
-
-        const data = await res.json();
-        localStorage.setItem('access_token', data.access_token);
-        localStorage.setItem('refresh_token', data.refresh_token);
-        this.isRefreshing = false;
-        this.onRefreshed(data.access_token);
-
-        headers['Authorization'] = `Bearer ${data.access_token}`;
-        return fetch(finalUrl, { ...options, headers });
-      } catch {
-        this.isRefreshing = false;
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('refresh_token');
-        window.location.href = '/login';
-        return response;
-      }
-    }
-
-    return response;
+    return response
   }
 
   async request(url, options = {}) {
-    const response = await this.fetchWithAuth(url, options);
+    const response = await this.fetchWithAuth(url, options)
     if (!response.ok) {
-      let errorData;
-      try {
-         errorData = await response.json();
-      } catch {
-         errorData = await response.text();
-      }
-      throw { status: response.status, data: errorData };
+      let errorData
+      try { errorData = await response.json() } catch { errorData = await response.text() }
+      throw { status: response.status, data: errorData }
     }
-    
-    // For 204 No Content
-    if (response.status === 204) return null;
-    return await response.json();
+    if (response.status === 204) return null
+    return response.json()
   }
-
-  get(url, options = {}) {
-    return this.request(url, { ...options, method: 'GET' });
-  }
-
-  post(url, body, options = {}) {
-    return this.request(url, { ...options, method: 'POST', body: JSON.stringify(body) });
-  }
-
-  put(url, body, options = {}) {
-    return this.request(url, { ...options, method: 'PUT', body: JSON.stringify(body) });
-  }
-
-  delete(url, options = {}) {
-    return this.request(url, { ...options, method: 'DELETE' });
-  }
+  get(url, options = {}) { return this.request(url, { ...options, method: 'GET' }) }
+  post(url, body, options = {}) { return this.request(url, { ...options, method: 'POST', body: JSON.stringify(body ?? {}) }) }
+  put(url, body, options = {}) { return this.request(url, { ...options, method: 'PUT', body: JSON.stringify(body) }) }
+  delete(url, options = {}) { return this.request(url, { ...options, method: 'DELETE' }) }
 }
 
-export default new ApiClient();
+export default new ApiClient()

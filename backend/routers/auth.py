@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr
 from typing import List, Optional
 import sqlite3
 import uuid
 import urllib.parse
+import secrets
 from datetime import datetime, timezone
 
 from backend.services.auth_service import (
@@ -33,6 +34,23 @@ from backend.services.oauth_service import (
 from fastapi.security import OAuth2PasswordRequestForm
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+_auth_attempts: dict[tuple[str, str], list[float]] = {}
+
+def _enforce_ip_rate_limit(request: Request, scope: str, limit: int):
+    import time, os
+    now = time.time()
+    ip = request.client.host if request.client else "unknown"
+    key = (scope, ip)
+    recent = [stamp for stamp in _auth_attempts.get(key, []) if now - stamp < 900]
+    effective_limit = limit if os.getenv("ENVIRONMENT", "development").lower() == "production" else max(limit, 100)
+    if len(recent) >= effective_limit:
+        raise HTTPException(status_code=429, detail="Too many authentication attempts. Try again later.")
+    recent.append(now)
+    if len(_auth_attempts) > 5000:
+        for old_key, stamps in list(_auth_attempts.items()):
+            if not stamps or now - stamps[-1] >= 900:
+                _auth_attempts.pop(old_key, None)
+    _auth_attempts[key] = recent
 
 class UserCreate(BaseModel):
     email: EmailStr
@@ -54,14 +72,42 @@ class Token(BaseModel):
     token_type: str
 
 class RefreshRequest(BaseModel):
-    refresh_token: str
+    refresh_token: Optional[str] = None
 
 class ChangePasswordRequest(BaseModel):
     old_password: str
     new_password: str
 
+def _set_auth_cookies(response, access_token: str, refresh_token: str):
+    import os
+    secure = os.getenv("ENVIRONMENT", "development").lower() == "production"
+    response.set_cookie("access_token", access_token, httponly=True, secure=secure, samesite="lax", max_age=1800, path="/")
+    response.set_cookie("refresh_token", refresh_token, httponly=True, secure=secure, samesite="lax", max_age=604800, path="/auth")
+
+def _clear_auth_cookies(response):
+    response.delete_cookie("access_token", path="/")
+    response.delete_cookie("refresh_token", path="/auth")
+
+def _oauth_response(auth_result, redirect_to):
+    from fastapi.responses import RedirectResponse
+    import os
+    target = redirect_to if redirect_to.startswith("/") and not redirect_to.startswith("//") else "/app"
+    response = RedirectResponse(url=f"{FRONTEND_URL}/auth/callback?redirect={urllib.parse.quote(target)}", status_code=303)
+    _set_auth_cookies(response, auth_result["access_token"], auth_result["refresh_token"])
+    response.delete_cookie("oauth_state", path="/auth")
+    return response
+
+def _set_oauth_state_cookie(response, state):
+    import os
+    response.set_cookie("oauth_state", state, httponly=True, secure=os.getenv("ENVIRONMENT", "development").lower() == "production", samesite="lax", max_age=600, path="/auth")
+
 @router.post("/register", response_model=UserResponse)
-def register(user: UserCreate):
+def register(user: UserCreate, request: Request):
+    import os
+    from fastapi import HTTPException
+    if os.getenv("ALLOW_PUBLIC_SIGNUP", "true" if os.getenv("ENVIRONMENT", "development").lower() != "production" else "false").lower() not in {"1", "true", "yes"}:
+        raise HTTPException(status_code=403, detail="Public signup is disabled")
+    _enforce_ip_rate_limit(request, "register", 5)
     clean_email = user.email.strip().lower()
     conn = get_db()
     cursor = conn.cursor()
@@ -87,8 +133,9 @@ def register(user: UserCreate):
     conn.close()
     return dict(new_user)
 
-@router.post("/login", response_model=Token)
-def login(form_data: OAuth2PasswordRequestForm = Depends()):
+@router.post("/login")
+def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends()):
+    _enforce_ip_rate_limit(request, "login", 10)
     clean_email = form_data.username.strip().lower()
     conn = get_db()
     cursor = conn.cursor()
@@ -105,13 +152,19 @@ def login(form_data: OAuth2PasswordRequestForm = Depends()):
     
     access_token = create_access_token(data={"sub": user["id"], "org_id": user["org_id"], "role": user["role"]})
     refresh_token = create_refresh_token(user["id"])
-    return {"access_token": access_token, "refresh_token": refresh_token, "token_type": "bearer"}
+    from fastapi.responses import JSONResponse
+    response = JSONResponse({"user": {"id": user["id"], "org_id": user["org_id"], "email": user["email"], "role": user["role"]}})
+    _set_auth_cookies(response, access_token, refresh_token)
+    return response
 
-@router.post("/refresh", response_model=Token)
-def refresh_token(req: RefreshRequest):
+@router.post("/refresh")
+def refresh_token(req: RefreshRequest, request: Request):
+    refresh_value = req.refresh_token or request.cookies.get("refresh_token")
+    if not refresh_value:
+        raise HTTPException(status_code=401, detail="Invalid refresh token")
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM refresh_tokens WHERE token = ?", (req.refresh_token,))
+    cursor.execute("SELECT * FROM refresh_tokens WHERE token = ?", (refresh_value,))
     token_row = cursor.fetchone()
     
     if not token_row:
@@ -122,7 +175,7 @@ def refresh_token(req: RefreshRequest):
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=timezone.utc)
     if expires_at < datetime.now(timezone.utc):
-        cursor.execute("DELETE FROM refresh_tokens WHERE token = ?", (req.refresh_token,))
+        cursor.execute("DELETE FROM refresh_tokens WHERE token = ?", (refresh_value,))
         conn.commit()
         conn.close()
         raise HTTPException(status_code=401, detail="Refresh token expired")
@@ -132,22 +185,37 @@ def refresh_token(req: RefreshRequest):
     user = cursor.fetchone()
     
     # Rotate refresh token
-    cursor.execute("DELETE FROM refresh_tokens WHERE token = ?", (req.refresh_token,))
+    cursor.execute("DELETE FROM refresh_tokens WHERE token = ?", (refresh_value,))
     conn.commit()
     conn.close()
     
     access_token = create_access_token(data={"sub": user["id"], "org_id": user["org_id"], "role": user["role"]})
     new_refresh = create_refresh_token(user["id"])
-    return {"access_token": access_token, "refresh_token": new_refresh, "token_type": "bearer"}
+    from fastapi.responses import JSONResponse
+    response = JSONResponse({"message": "Session refreshed"})
+    _set_auth_cookies(response, access_token, new_refresh)
+    return response
 
 @router.post("/logout")
-def logout(req: RefreshRequest, current_user: dict = Depends(get_current_user)):
+def logout(req: RefreshRequest, request: Request, current_user: dict = Depends(get_current_user)):
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("DELETE FROM refresh_tokens WHERE token = ? AND user_id = ?", (req.refresh_token, current_user["id"]))
+    cursor.execute("DELETE FROM refresh_tokens WHERE token = ? AND user_id = ?", (req.refresh_token or request.cookies.get("refresh_token"), current_user["id"]))
     conn.commit()
     conn.close()
-    return {"message": "Logged out successfully"}
+    from fastapi.responses import JSONResponse
+    response = JSONResponse({"message": "Logged out successfully"})
+    _clear_auth_cookies(response)
+    return response
+
+@router.get("/csrf")
+def get_csrf_token(request: Request):
+    import secrets, os
+    from fastapi.responses import JSONResponse
+    token = secrets.token_urlsafe(32)
+    response = JSONResponse({"csrf_token": token})
+    response.set_cookie("csrf_token", token, httponly=False, secure=os.getenv("ENVIRONMENT", "development").lower() == "production", samesite="lax", max_age=3600, path="/")
+    return response
 
 @router.get("/me", response_model=UserResponse)
 def get_me(current_user: dict = Depends(get_current_user)):
@@ -231,7 +299,10 @@ def get_google_oauth_url(redirect_to: str = Query(default="/app")):
             detail="Google OAuth is not configured. Missing GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET in server environment."
         )
     state = generate_oauth_state("google", redirect_to)
-    return {"url": get_google_auth_url(state)}
+    from fastapi.responses import JSONResponse
+    response = JSONResponse({"url": get_google_auth_url(state)})
+    _set_oauth_state_cookie(response, state)
+    return response
 
 @router.get("/google")
 def initiate_google_oauth(redirect_to: str = Query(default="/app")):
@@ -239,10 +310,13 @@ def initiate_google_oauth(redirect_to: str = Query(default="/app")):
         err_msg = urllib.parse.quote("Google OAuth is not configured. Missing GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET.")
         return RedirectResponse(url=f"{FRONTEND_URL}/login?error={err_msg}")
     state = generate_oauth_state("google", redirect_to)
-    return RedirectResponse(url=get_google_auth_url(state))
+    response = RedirectResponse(url=get_google_auth_url(state))
+    _set_oauth_state_cookie(response, state)
+    return response
 
 @router.get("/google/callback")
 async def google_oauth_callback(
+    request: Request,
     code: Optional[str] = None,
     state: Optional[str] = None,
     error: Optional[str] = None
@@ -256,20 +330,15 @@ async def google_oauth_callback(
         return RedirectResponse(url=f"{FRONTEND_URL}/login?error={err_msg}")
 
     state_payload = validate_oauth_state(state, expected_provider="google")
-    if not state_payload:
+    if not state_payload or not request.cookies.get("oauth_state") or not secrets.compare_digest(state, request.cookies["oauth_state"]):
         err_msg = urllib.parse.quote("OAuth security validation failed or session expired. Please try again.")
         return RedirectResponse(url=f"{FRONTEND_URL}/login?error={err_msg}")
 
     try:
         provider_user = await exchange_google_code_for_user(code)
         auth_result = sync_oauth_user(provider_user)
-        access_token = auth_result["access_token"]
-        refresh_token = auth_result["refresh_token"]
         target = state_payload.get("redirect_to", "/app")
-        redirect_param = urllib.parse.quote(target)
-        return RedirectResponse(
-            url=f"{FRONTEND_URL}/auth/callback?access_token={access_token}&refresh_token={refresh_token}&redirect={redirect_param}"
-        )
+        return _oauth_response(auth_result, target)
     except Exception as e:
         err_msg = urllib.parse.quote(f"Unable to sign in with Google: {str(e)}")
         return RedirectResponse(url=f"{FRONTEND_URL}/login?error={err_msg}")
@@ -286,7 +355,10 @@ def get_github_oauth_url(redirect_to: str = Query(default="/app")):
             detail="GitHub OAuth is not configured. Missing GITHUB_CLIENT_ID or GITHUB_CLIENT_SECRET in server environment."
         )
     state = generate_oauth_state("github", redirect_to)
-    return {"url": get_github_auth_url(state)}
+    from fastapi.responses import JSONResponse
+    response = JSONResponse({"url": get_github_auth_url(state)})
+    _set_oauth_state_cookie(response, state)
+    return response
 
 @router.get("/github")
 def initiate_github_oauth(redirect_to: str = Query(default="/app")):
@@ -294,10 +366,13 @@ def initiate_github_oauth(redirect_to: str = Query(default="/app")):
         err_msg = urllib.parse.quote("GitHub OAuth is not configured. Missing GITHUB_CLIENT_ID or GITHUB_CLIENT_SECRET.")
         return RedirectResponse(url=f"{FRONTEND_URL}/login?error={err_msg}")
     state = generate_oauth_state("github", redirect_to)
-    return RedirectResponse(url=get_github_auth_url(state))
+    response = RedirectResponse(url=get_github_auth_url(state))
+    _set_oauth_state_cookie(response, state)
+    return response
 
 @router.get("/github/callback")
 async def github_oauth_callback(
+    request: Request,
     code: Optional[str] = None,
     state: Optional[str] = None,
     error: Optional[str] = None
@@ -311,20 +386,15 @@ async def github_oauth_callback(
         return RedirectResponse(url=f"{FRONTEND_URL}/login?error={err_msg}")
 
     state_payload = validate_oauth_state(state, expected_provider="github")
-    if not state_payload:
+    if not state_payload or not request.cookies.get("oauth_state") or not secrets.compare_digest(state, request.cookies["oauth_state"]):
         err_msg = urllib.parse.quote("OAuth security validation failed or session expired. Please try again.")
         return RedirectResponse(url=f"{FRONTEND_URL}/login?error={err_msg}")
 
     try:
         provider_user = await exchange_github_code_for_user(code)
         auth_result = sync_oauth_user(provider_user)
-        access_token = auth_result["access_token"]
-        refresh_token = auth_result["refresh_token"]
         target = state_payload.get("redirect_to", "/app")
-        redirect_param = urllib.parse.quote(target)
-        return RedirectResponse(
-            url=f"{FRONTEND_URL}/auth/callback?access_token={access_token}&refresh_token={refresh_token}&redirect={redirect_param}"
-        )
+        return _oauth_response(auth_result, target)
     except Exception as e:
         err_msg = urllib.parse.quote(f"Unable to sign in with GitHub: {str(e)}")
         return RedirectResponse(url=f"{FRONTEND_URL}/login?error={err_msg}")

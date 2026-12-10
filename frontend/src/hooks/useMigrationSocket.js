@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react'
 import { useMigrationStore } from '../store/useMigrationStore'
+import { API_BASE_URL, WS_BASE_URL } from '../config'
 
 /**
  * Custom hook that connects to the backend WebSocket for a migration job
@@ -344,11 +345,7 @@ export default function useMigrationSocket(jobId) {
       }
 
       try {
-        const token = localStorage.getItem('access_token') || ''
-        const headers = { 'Content-Type': 'application/json' }
-        if (token) headers['Authorization'] = `Bearer ${token}`
-
-        const res = await fetch(`/api/migrations/${jobId}`, { headers })
+        const res = await fetch(`${API_BASE_URL}/api/migrations/${jobId}`, { credentials: 'include' })
         if (!res.ok) return
         const job = await res.json()
 
@@ -403,22 +400,13 @@ export default function useMigrationSocket(jobId) {
     function connect() {
       if (isCancelled) return
 
-      const token = localStorage.getItem('access_token') || ''
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-      const wsUrl = `${protocol}//${window.location.host}/ws/migrations/${jobId}?token=${encodeURIComponent(token)}`
+      const wsUrl = `${WS_BASE_URL}/ws/migrations/${jobId}`
 
       const ws = new WebSocket(wsUrl)
       wsRef.current = ws
 
       ws.onopen = () => {
         enqueueLog('INFO', 'WebSocket connected — streaming live migration data...')
-        if (token) {
-          try {
-            ws.send(JSON.stringify({ type: 'auth', token }))
-          } catch {
-            // ignore
-          }
-        }
         setMigrationStatus(prev => prev === 'connecting' ? 'running' : prev)
       }
 

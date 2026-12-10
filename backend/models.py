@@ -145,6 +145,10 @@ class DBConfig(BaseModel):
     password: str = ""
     database: str
 
+    def model_post_init(self, __context):
+        from backend.services.host_security import validate_database_host
+        validate_database_host(self.host, self.port)
+
 class DriftChange(BaseModel):
     change_type: Literal[
         "table_added", "table_removed",

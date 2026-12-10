@@ -1198,8 +1198,8 @@ END;""", True
                     object_type=view.object_type,
                     translated_definition=llm_def,
                     translation_method="llm_assisted",
-                    confidence="high",
-                    needs_human_review=False,
+                    confidence="medium",
+                    needs_human_review=True,
                     uncertain_lines=uncertain,
                     translation_error=None,
                 )
@@ -1341,7 +1341,7 @@ END;""", True
                     translated_definition=llm_def,
                     translation_method="llm_full",
                     confidence="high",
-                    needs_human_review=False,
+                    needs_human_review=True,
                     uncertain_lines=uncertain,
                     translation_error=None,
                 )

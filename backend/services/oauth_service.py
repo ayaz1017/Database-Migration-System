@@ -4,7 +4,8 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 import httpx
-from jose import jwt, JWTError
+import jwt
+from jwt import InvalidTokenError as JWTError
 
 from backend.database.config import ensure_dotenv_loaded
 from backend.services.auth_service import (
@@ -284,6 +285,10 @@ def sync_oauth_user(provider_user: Dict[str, Any]) -> Dict[str, Any]:
 
     # 3. If still not found, create new user and organization
     if not user_row:
+        signup_enabled = os.getenv("ALLOW_PUBLIC_SIGNUP", "true" if os.getenv("ENVIRONMENT", "development").lower() != "production" else "false").lower() in {"1", "true", "yes"}
+        if not signup_enabled:
+            conn.close()
+            raise ValueError("Public signup is disabled. Contact your administrator.")
         org_id = str(uuid.uuid4())
         user_id = str(uuid.uuid4())
         org_name = f"{(name or email.split('@')[0])}'s Workspace"

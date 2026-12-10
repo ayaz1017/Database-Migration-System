@@ -17,15 +17,7 @@ Run:
 
 import pytest
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
-
-# ---------------------------------------------------------------------------
-# Prevent heavy module-level instantiation in llm_service.py from running
-# during test collection. We patch ChatGoogleGenerativeAI before any backend
-# module is imported.
-# ---------------------------------------------------------------------------
-_patcher = patch("langchain_google_genai.ChatGoogleGenerativeAI", new=MagicMock())
-_patcher.start()
+from unittest.mock import AsyncMock, MagicMock
 
 from backend.agents.object_translation_agent import (  # noqa: E402
     ObjectTranslationAgent,

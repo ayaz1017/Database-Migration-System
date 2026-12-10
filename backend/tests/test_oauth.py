@@ -1,6 +1,7 @@
 import os
 import tempfile
 import sqlite3
+from urllib.parse import parse_qs, urlparse
 import pytest
 from unittest.mock import patch, AsyncMock
 from fastapi.testclient import TestClient
@@ -22,6 +23,12 @@ from backend.services.oauth_service import (
 )
 
 client = TestClient(app, follow_redirects=False)
+
+@pytest.fixture(autouse=True)
+def clear_client_cookies():
+    client.cookies.clear()
+    yield
+    client.cookies.clear()
 
 @pytest.fixture(autouse=True, scope="module")
 def setup_test_database():
@@ -130,9 +137,7 @@ def test_sync_oauth_user_creation_and_linking():
     assert linked_result["user"]["id"] == user_id
 
 
-@pytest.mark.asyncio
-async def test_oauth_callback_flow():
-    state = generate_oauth_state("google", "/app")
+def test_oauth_callback_flow():
     mock_google_profile = {
         "provider": "google",
         "provider_id": "g_sub_111",
@@ -141,11 +146,17 @@ async def test_oauth_callback_flow():
         "avatar_url": "https://example.com/pic.png",
     }
 
-    with patch("backend.routers.auth.exchange_google_code_for_user", new=AsyncMock(return_value=mock_google_profile)):
-        res = client.get(f"/auth/google/callback?code=mock_code&state={state}")
-        assert res.status_code in (302, 307)
+    with patch.dict(os.environ, {"GOOGLE_CLIENT_ID": "mock-google-id", "GOOGLE_CLIENT_SECRET": "mock-google-secret"}):
+        with patch("backend.routers.auth.exchange_google_code_for_user", new=AsyncMock(return_value=mock_google_profile)):
+            initiation = client.get("/auth/google/url?redirect_to=/app")
+            assert initiation.status_code == 200
+            state = parse_qs(urlparse(initiation.json()["url"]).query)["state"][0]
+            res = client.get(f"/auth/google/callback?code=mock_code&state={state}")
+        assert res.status_code in (302, 303, 307)
         location = res.headers["location"]
         assert "/auth/callback" in location
-        assert "access_token=" in location
-        assert "refresh_token=" in location
+        assert "access_token=" not in location
+        assert "refresh_token=" not in location
         assert "redirect=/app" in location
+        assert res.cookies.get("access_token")
+        assert res.cookies.get("refresh_token")

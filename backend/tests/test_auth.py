@@ -21,6 +21,9 @@ client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def setup_db():
+    from backend.routers.auth import _auth_attempts
+    _auth_attempts.clear()
+    client.cookies.clear()
     init_db()
     current_db = get_db_path()
     assert os.path.normcase(os.path.abspath(current_db)) != os.path.normcase(os.path.abspath(str(DEFAULT_DB_PATH))), (
@@ -61,11 +64,20 @@ def setup_db():
         cursor.execute("DELETE FROM migration_logs")
         conn.commit()
         conn.close()
+    _auth_attempts.clear()
 
 def login(email="admin@test.com", password="password"):
+    client.cookies.clear()
     res = client.post("/auth/login", data={"username": email, "password": password})
     assert res.status_code == 200
-    return res.json()
+    return {
+        "access_token": res.cookies.get("access_token"),
+        "refresh_token": res.cookies.get("refresh_token"),
+    }
+
+def csrf_headers():
+    token = client.get("/auth/csrf").json()["csrf_token"]
+    return {"X-CSRF-Token": token}
 
 def test_1_register():
     # 1. Test registration
@@ -79,8 +91,11 @@ def test_2_login():
     # 2. Test successful login
     res = client.post("/auth/login", data={"username": "admin@test.com", "password": "password"})
     assert res.status_code == 200
-    assert "access_token" in res.json()
-    assert "refresh_token" in res.json()
+    assert "access_token" not in res.json()
+    assert "refresh_token" not in res.json()
+    assert res.cookies.get("access_token")
+    assert res.cookies.get("refresh_token")
+    assert "httponly" in res.headers["set-cookie"].lower()
 
 def test_3_login_failure():
     # 3. Test failed login
@@ -90,11 +105,11 @@ def test_3_login_failure():
 def test_4_token_rotation():
     # 4. Test token refresh
     tokens = login()
-    res = client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
+    res = client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]}, headers=csrf_headers())
     assert res.status_code == 200
-    new_tokens = res.json()
-    assert new_tokens["access_token"] != tokens["access_token"]
-    assert new_tokens["refresh_token"] != tokens["refresh_token"]
+    assert "access_token" not in res.json()
+    assert res.cookies.get("access_token") != tokens["access_token"]
+    assert res.cookies.get("refresh_token") != tokens["refresh_token"]
 
 def test_5_route_protection_unauthenticated():
     # 5. Test protected route without token
@@ -144,7 +159,7 @@ def test_9_data_isolation():
     assert len(res.json()["items"]) == 1
 
     # Org B registers
-    client.post("/auth/register", json={"email": "org_b@test.com", "password": "password"})
+    client.post("/auth/register", json={"email": "org_b@test.com", "password": "password"}, headers=csrf_headers())
     org_b_tokens = login("org_b@test.com", "password")
     
     # Org B sees 0
@@ -160,6 +175,7 @@ def test_10_change_password():
     assert res.status_code == 200
     
     # old password fails
+    client.cookies.clear()
     res = client.post("/auth/login", data={"username": "admin@test.com", "password": "password"})
     assert res.status_code == 401
     
@@ -183,6 +199,34 @@ def test_12_me_endpoint():
     assert res.status_code == 200
     assert res.json()["email"] == "admin@test.com"
 
+def test_cookie_authenticated_mutation_requires_csrf():
+    login()
+    res = client.post("/auth/change-password", json={"old_password": "password", "new_password": "new-password-123"})
+    assert res.status_code == 403
+    res = client.post("/auth/change-password", json={"old_password": "password", "new_password": "new-password-123"}, headers=csrf_headers())
+    assert res.status_code == 200
+
+def test_database_probes_and_global_lock_reset_require_authentication():
+    config = {"db_type": "postgres", "host": "localhost", "port": 5432, "username": "u", "password": "p", "database": "db"}
+    assert client.post("/api/discover", json=config).status_code == 401
+    assert client.post("/api/discover/tables", json=config).status_code == 401
+    assert client.post("/api/test-db", json=config).status_code == 401
+    assert client.post("/api/discover/resolve_dependencies", json={"config": config, "selected_tables": []}).status_code == 401
+    assert client.post("/api/migrations/clear_lock").status_code == 401
+
+def test_signup_flag_blocks_public_account_creation(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("ALLOW_PUBLIC_SIGNUP", "false")
+    res = client.post("/auth/register", json={"email": "closed@test.com", "password": "long-password-123"})
+    assert res.status_code == 403
+
+def test_signup_rate_limit_is_applied_in_production(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("ALLOW_PUBLIC_SIGNUP", "true")
+    for index in range(5):
+        assert client.post("/auth/register", json={"email": f"rate-{index}@test.com", "password": "long-password-123"}).status_code == 200
+    assert client.post("/auth/register", json={"email": "rate-final@test.com", "password": "long-password-123"}).status_code == 429
+
 def test_13_newly_created_user_only_sees_own_records():
     # Register user A and get their org_id
     client.post("/auth/register", json={"email": "userA@test.com", "password": "passwordA123!"})
@@ -191,7 +235,7 @@ def test_13_newly_created_user_only_sees_own_records():
     org_A = me_A["org_id"]
 
     # Register user B and get their org_id
-    client.post("/auth/register", json={"email": "userB@test.com", "password": "passwordB123!"})
+    client.post("/auth/register", json={"email": "userB@test.com", "password": "passwordB123!"}, headers=csrf_headers())
     tokens_B = login("userB@test.com", "passwordB123!")
     me_B = client.get("/auth/me", headers={"Authorization": f"Bearer {tokens_B['access_token']}"}).json()
     org_B = me_B["org_id"]

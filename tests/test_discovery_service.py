@@ -58,181 +58,29 @@ def test_failed_connection_raises_immediately():
 
 
 def test_oracle_discovery_real_connection():
-    from backend.services.discovery_service import DiscoveryService
+    import os
+
+    host = os.getenv("ORACLE_TEST_HOST")
+    username = os.getenv("ORACLE_TEST_USERNAME")
+    password = os.getenv("ORACLE_TEST_PASSWORD")
+    database = os.getenv("ORACLE_TEST_SERVICE")
+    if not all((host, username, password, database)):
+        pytest.skip("Live Oracle test requires ORACLE_TEST_HOST, ORACLE_TEST_USERNAME, ORACLE_TEST_PASSWORD, and ORACLE_TEST_SERVICE")
+
     service = DiscoveryService()
-    
-    # Real connection test as instructed
     schema = service.connect_and_discover(
-        host="localhost",
-        port=1521,
-        username="ayaz",
-        password="Oracle123",
+        host=host,
+        port=int(os.getenv("ORACLE_TEST_PORT", "1521")),
+        username=username,
+        password=password,
         db_type="oracle",
-        database="XEPDB1"
+        database=database,
     )
-    
+
     assert schema is not None
     assert "tables" in schema
-    
-    tables = {t["name"]: t for t in schema["tables"]}
+    tables = {table["name"]: table for table in schema["tables"]}
     assert "STUDENTS" in tables or "students" in tables
-    
-    students_table = tables.get("STUDENTS", tables.get("students"))
-    assert students_table is not None
-    assert students_table["row_count"] == 35000
-    assert "ID" in students_table.get("primary_keys", []) or "id" in students_table.get("primary_keys", [])
-
-
-def test_oracle_discovery_real_connection():
-    from backend.services.discovery_service import DiscoveryService
-    service = DiscoveryService()
-    
-    # Real connection test as instructed
-    schema = service.connect_and_discover(
-        host="localhost",
-        port=1521,
-        username="ayaz",
-        password="Oracle123",
-        db_type="oracle",
-        database="XEPDB1"
-    )
-    
-    assert schema is not None
-    assert "tables" in schema
-    
-    tables = {t["name"]: t for t in schema["tables"]}
-    assert "STUDENTS" in tables or "students" in tables
-    
-    students_table = tables.get("STUDENTS", tables.get("students"))
-    assert students_table is not None
-    assert students_table["row_count"] == 35000
-    assert "ID" in students_table.get("primary_keys", []) or "id" in students_table.get("primary_keys", [])
-
-
-def test_oracle_discovery_real_connection():
-    from backend.services.discovery_service import DiscoveryService
-    service = DiscoveryService()
-    
-    # Real connection test as instructed
-    schema = service.connect_and_discover(
-        host="localhost",
-        port=1521,
-        username="ayaz",
-        password="Oracle123",
-        db_type="oracle",
-        database="XEPDB1"
-    )
-    
-    assert schema is not None
-    assert "tables" in schema
-    
-    tables = {t["name"]: t for t in schema["tables"]}
-    assert "STUDENTS" in tables or "students" in tables
-    
-    students_table = tables.get("STUDENTS", tables.get("students"))
-    assert students_table is not None
-    assert students_table["row_count"] == 35000
-    assert "ID" in students_table.get("primary_keys", []) or "id" in students_table.get("primary_keys", [])
-
-
-def test_oracle_discovery_real_connection():
-    from backend.services.discovery_service import DiscoveryService
-    service = DiscoveryService()
-    
-    # Real connection test as instructed
-    schema = service.connect_and_discover(
-        host="localhost",
-        port=1521,
-        username="ayaz",
-        password="Oracle123",
-        db_type="oracle",
-        database="XEPDB1"
-    )
-    
-    assert schema is not None
-    assert "tables" in schema
-    
-    tables = {t["name"]: t for t in schema["tables"]}
-    assert "STUDENTS" in tables or "students" in tables
-    
-    students_table = tables.get("STUDENTS", tables.get("students"))
-    assert students_table is not None
-    assert students_table["row_count"] == 35000
-    assert "ID" in students_table.get("primary_keys", []) or "id" in students_table.get("primary_keys", [])
-
-
-def test_oracle_discovery_real_connection():
-    from backend.services.discovery_service import DiscoveryService
-    service = DiscoveryService()
-    
-    # Real connection test as instructed
-    schema = service.connect_and_discover(
-        host="localhost",
-        port=1521,
-        username="ayaz",
-        password="Oracle123",
-        db_type="oracle",
-        database="XEPDB1"
-    )
-    
-    assert schema is not None
-    assert "tables" in schema
-    
-    tables = {t["name"]: t for t in schema["tables"]}
-    assert "STUDENTS" in tables or "students" in tables
-    
-    students_table = tables.get("STUDENTS", tables.get("students"))
-    assert students_table is not None
-    assert students_table["row_count"] == 35000
-    assert "ID" in students_table.get("primary_keys", []) or "id" in students_table.get("primary_keys", [])
-
-
-def test_oracle_discovery_real_connection():
-    from backend.services.discovery_service import DiscoveryService
-    service = DiscoveryService()
-    
-    # Real connection test as instructed
-    schema = service.connect_and_discover(
-        host="localhost",
-        port=1521,
-        username="ayaz",
-        password="Oracle123",
-        db_type="oracle",
-        database="XEPDB1"
-    )
-    
-    assert schema is not None
-    assert "tables" in schema
-    
-    tables = {t["name"]: t for t in schema["tables"]}
-    assert "STUDENTS" in tables or "students" in tables
-    
-    students_table = tables.get("STUDENTS", tables.get("students"))
-    assert students_table is not None
-    assert students_table["row_count"] == 35000
-    assert "ID" in students_table.get("primary_keys", []) or "id" in students_table.get("primary_keys", [])
-
-
-def test_oracle_discovery_real_connection():
-    from backend.services.discovery_service import DiscoveryService
-    service = DiscoveryService()
-    
-    # Real connection test as instructed
-    schema = service.connect_and_discover(
-        host="localhost",
-        port=1521,
-        username="ayaz",
-        password="Oracle123",
-        db_type="oracle",
-        database="XEPDB1"
-    )
-    
-    assert schema is not None
-    assert "tables" in schema
-    
-    tables = {t["name"]: t for t in schema["tables"]}
-    assert "STUDENTS" in tables or "students" in tables
-    
     students_table = tables.get("STUDENTS", tables.get("students"))
     assert students_table is not None
     assert students_table["row_count"] == 35000

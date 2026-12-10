@@ -1,13 +1,15 @@
-from fastapi import FastAPI, WebSocket, HTTPException, BackgroundTasks, Query, Depends
+from fastapi import FastAPI, WebSocket, HTTPException, BackgroundTasks, Query, Depends, Request
 from fastapi.responses import RedirectResponse
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 import uvicorn
 import asyncio
 import os
 import time
 import re
+import secrets
 from dotenv import load_dotenv
 
 import sys
@@ -20,7 +22,7 @@ from backend.database.config import ensure_dotenv_loaded, get_db_path, get_sqlit
 ensure_dotenv_loaded()
 api_key = os.environ.get("OPENAI_API_KEY")
 if api_key:
-    print(f"OpenAI API key loaded: [REDACTED, ends in ...{api_key[-4:]}]")
+    print("OpenAI API key configured")
 else:
     print("WARNING: OpenAI API key not found in environment")
 
@@ -51,19 +53,83 @@ ALLOWED_ORIGINS = os.getenv(
     "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000,http://localhost:5174,http://127.0.0.1:5174"
 ).split(",")
 
+_production = os.getenv("ENVIRONMENT", "development").lower() == "production"
+if _production and (not ALLOWED_ORIGINS or any(origin.strip() == "*" for origin in ALLOWED_ORIGINS)):
+    raise RuntimeError("Production ALLOWED_ORIGINS must contain explicit frontend origins; wildcard CORS is forbidden")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[orig.strip() for orig in ALLOWED_ORIGINS if orig.strip()],
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$",
+    allow_origin_regex=None if _production else r"^https?://(localhost|127\.0.0.1)(:[0-9]+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+@app.middleware("http")
+async def browser_csrf_guard(request: Request, call_next):
+    unsafe = request.method in {"POST", "PUT", "PATCH", "DELETE"}
+    origin = request.headers.get("origin")
+    has_cookie_session = bool(request.cookies.get("access_token")) and not request.headers.get("authorization")
+    browser_auth_flow = request.url.path in {"/auth/login", "/auth/register", "/auth/refresh", "/auth/logout", "/auth/change-password"}
+    if unsafe and (has_cookie_session or (origin and browser_auth_flow)):
+        allowed = {item.strip() for item in ALLOWED_ORIGINS if item.strip()}
+        if ((not origin and _production) or (origin and origin not in allowed)):
+            return JSONResponse({"detail": "Invalid request origin"}, status_code=403)
+        csrf_cookie = request.cookies.get("csrf_token")
+        csrf_header = request.headers.get("x-csrf-token")
+        if (has_cookie_session or origin) and (not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header)):
+            return JSONResponse({"detail": "CSRF validation failed"}, status_code=403)
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if _production:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
+
 from backend.services.cache_service import cache
 
 from typing import Dict, Any, Optional, Union
 active_websockets: Dict[str, WebSocket] = {}
+
+_probe_windows: dict[str, list[float]] = {}
+def enforce_probe_limit(user: dict):
+    now = time.time()
+    key = str(user["id"])
+    hits = [stamp for stamp in _probe_windows.get(key, []) if now - stamp < 60]
+    if len(hits) >= 20:
+        raise HTTPException(status_code=429, detail="Database connection probe limit exceeded")
+    hits.append(now)
+    _probe_windows[key] = hits
+
+_offsite_backup_task = None
+async def _offsite_backup_loop():
+    from backend.services.offsite_backup import create_offsite_backup
+    while True:
+        try:
+            location = await asyncio.to_thread(create_offsite_backup)
+            if location:
+                print(f"Off-site backup completed: {location}")
+        except Exception as exc:
+            print(f"Off-site backup failed: {type(exc).__name__}: {exc}")
+        interval_hours = max(1, min(168, int(os.getenv("BACKUP_S3_INTERVAL_HOURS", "24"))))
+        await asyncio.sleep(interval_hours * 3600)
+
+@app.on_event("startup")
+async def start_offsite_backups():
+    from backend.services.offsite_backup import validate_production_config
+    validate_production_config()
+    if os.getenv("BACKUP_S3_BUCKET"):
+        global _offsite_backup_task
+        _offsite_backup_task = asyncio.create_task(_offsite_backup_loop())
+
+@app.on_event("shutdown")
+async def stop_offsite_backups():
+    if _offsite_backup_task:
+        _offsite_backup_task.cancel()
+        try:
+            await _offsite_backup_task
+        except asyncio.CancelledError:
+            pass
 
 import sqlite3
 import json
@@ -164,15 +230,6 @@ def init_db():
         )
     """)
     
-    cursor.execute("SELECT COUNT(*) FROM users")
-    if cursor.fetchone()[0] == 0:
-        from backend.services.auth_service import get_password_hash
-        hashed_pw = get_password_hash("admin")
-        cursor.execute("INSERT OR IGNORE INTO organizations (id, name) VALUES (?, ?)", ("2517228a-aff0-4c0d-9a2c-8e326d00ca9c", "Default Workspace Org"))
-        cursor.execute(
-            "INSERT INTO users (id, org_id, email, hashed_password, role) VALUES (?, ?, ?, ?, ?)",
-            ("default_admin", "2517228a-aff0-4c0d-9a2c-8e326d00ca9c", "admin@example.com", hashed_pw, "Admin")
-        )
     # Backup & Restore tables
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS backups (
@@ -389,6 +446,10 @@ class ConnectionConfig(BaseModel):
     password: str
     database: str
 
+    def model_post_init(self, __context):
+        from backend.services.host_security import validate_database_host
+        validate_database_host(self.host, self.port)
+
 from typing import Literal
 from backend.models import FKEdge, DependencyResolution, TableGroupResult, MigrationOptions
 
@@ -517,7 +578,8 @@ async def broadcast_progress(message: Any, job_id: Any = None):
 
 @app.post("/discover")
 @app.post("/api/discover")
-def discover(config: ConnectionConfig):
+def discover(config: ConnectionConfig, current_user: dict = Depends(get_current_user)):
+    enforce_probe_limit(current_user)
     try:
         discovery_service = DiscoveryService()
         source_schema = discovery_service.connect_and_discover(
@@ -528,7 +590,8 @@ def discover(config: ConnectionConfig):
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.post("/api/discover/tables")
-async def discover_tables(config: ConnectionConfig):
+async def discover_tables(config: ConnectionConfig, current_user: dict = Depends(get_current_user)):
+    enforce_probe_limit(current_user)
     cache_key = cache.make_key("discover_tables", config.host, config.port, config.db_type, config.database, config.username)
     cached = cache.get(cache_key)
     if cached is not None:
@@ -545,7 +608,8 @@ async def discover_tables(config: ConnectionConfig):
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.post("/api/discover/resolve_dependencies")
-def resolve_dependencies(req: ResolveDependenciesRequest):
+def resolve_dependencies(req: ResolveDependenciesRequest, current_user: dict = Depends(get_current_user)):
+    enforce_probe_limit(current_user)
     try:
         discovery_service = DiscoveryService()
         result = discovery_service.list_tables_only(
@@ -655,7 +719,7 @@ def clear_llm_cache_endpoint(current_user: dict = Depends(require_admin)):
     return {"status": "success", "message": "LLM cache cleared", "cleared": cleared}
 
 @app.post("/api/migrations/clear_lock")
-def clear_lock():
+def clear_lock(current_user: dict = Depends(require_admin)):
     global is_migrating, migration_start_time
     is_migrating = False
     migration_start_time = 0
@@ -904,7 +968,8 @@ def test_connection_config(conf, label: str = "Database"):
         return False, f"Connection test failed for {label} ({conf.db_type} on {conf.host}:{conf.port}): {err_str}"
 
 @app.post("/api/test-db")
-def test_db(config: ConnectionConfig):
+def test_db(config: ConnectionConfig, current_user: dict = Depends(get_current_user)):
+    enforce_probe_limit(current_user)
     ok, err = test_connection_config(config, label="Database")
     if not ok:
         raise HTTPException(status_code=400, detail=err)
@@ -1090,7 +1155,8 @@ class ApproveObjectRequest(BaseModel):
     approved_definition: str | None = None
 
 @app.post("/api/discover/objects")
-def discover_objects(config: ConnectionConfig):
+def discover_objects(config: ConnectionConfig, current_user: dict = Depends(get_current_user)):
+    enforce_probe_limit(current_user)
     try:
         discovery_service = DiscoveryService()
         result = discovery_service.list_migratable_objects(
@@ -1881,6 +1947,8 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str, org_id: str
                         res = await translation_agent.translate_view(obj, req.source.db_type, req.target.db_type, source_database=req.source.database)
                     else:
                         res = await translation_agent.translate_procedure_or_trigger(obj, req.source.db_type, req.target.db_type, source_database=req.source.database)
+                        res.needs_human_review = True
+                        res.approved_by_user = False
                     
                     # Validate target dialect
                     is_valid, validation_msg = translation_agent.validate_target_dialect(res.translated_definition, req.source.db_type, req.target.db_type)
@@ -1893,7 +1961,7 @@ async def run_migration_pipeline(req: MigrationRequest, job_id: str, org_id: str
                         continue
 
                     # Auto-apply objects if translated definition exists
-                    if obj.object_type in ["view", "procedure", "trigger", "function", "trigger_function"] and res.translated_definition:
+                    if obj.object_type == "view" and not res.needs_human_review and res.translated_definition:
                         try:
                             target_raw = get_raw_conn(req.target)
                             cursor = target_raw.cursor()
@@ -2377,6 +2445,29 @@ async def get_migration_logs(
 
 @app.websocket("/ws/migrations/{migration_id}")
 async def websocket_endpoint(websocket: WebSocket, migration_id: str):
+    from backend.services.auth_service import verify_token
+    origin = websocket.headers.get("origin")
+    allowed = {item.strip() for item in ALLOWED_ORIGINS if item.strip()}
+    if not origin or origin not in allowed:
+        await websocket.close(code=4403)
+        return
+    token = websocket.cookies.get("access_token")
+    payload = verify_token(token) if token else None
+    if not payload or not payload.get("sub"):
+        await websocket.close(code=4401)
+        return
+    conn = get_sqlite_connection(row_factory=True)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id FROM users WHERE id = ?", (payload["sub"],))
+        user = cursor.fetchone()
+        cursor.execute("SELECT id FROM migration_jobs WHERE id = ? AND org_id = ?", (migration_id, payload.get("org_id")))
+        job = cursor.fetchone()
+    finally:
+        conn.close()
+    if not user or not job:
+        await websocket.close(code=4403)
+        return
     await websocket.accept()
     active_websockets[migration_id] = websocket
 

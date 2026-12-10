@@ -161,7 +161,7 @@ export default function DashboardLayout() {
     { to: '/app', icon: LayoutDashboard, label: 'Dashboard', tooltip: 'Dashboard', end: true },
     { to: '/app/analytics', icon: Activity, label: 'Analytics', tooltip: 'Analytics' },
     { to: '/app/schema', icon: Network, label: 'Schema', tooltip: 'Schema' },
-    { to: '/app/schedules', icon: Calendar, label: 'Schedules', tooltip: 'Schedules' },
+    ...(import.meta.env.DEV ? [{ to: '/app/schedules', icon: Calendar, label: 'Schedules', tooltip: 'Schedules' }] : []),
     { to: '/app/webhooks', icon: Webhook, label: 'Webhooks', tooltip: 'Webhooks' },
     { to: '/app/masking', icon: ShieldCheck, label: 'Data Masking', tooltip: 'Data Masking' },
     { to: '/app/compare', icon: GitCompare, label: 'Compare Jobs', tooltip: 'Compare Jobs' },

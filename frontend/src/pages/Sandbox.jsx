@@ -10,7 +10,7 @@ export default function Sandbox() {
   const [host, setHost] = useState('localhost')
   const [port, setPort] = useState('1433')
   const [username, setUsername] = useState('sa')
-  const [password, setPassword] = useState('Ayaz@123')
+  const [password, setPassword] = useState('')
   const [database, setDatabase] = useState('migrated_sql')
   
   const [status, setStatus] = useState('idle') // idle, loading, success, fallback
@@ -24,21 +24,21 @@ export default function Sandbox() {
       setHost('localhost')
       setPort('1433')
       setUsername('sa')
-      setPassword('Ayaz@123')
+      setPassword('')
       setDatabase('migrated_sql')
     } else if (type === 'mysql') {
       setDbType('mysql')
       setHost('localhost')
       setPort('3306')
       setUsername('root')
-      setPassword('Ayaz@123')
+      setPassword('')
       setDatabase('migration_target')
     } else if (type === 'postgres') {
       setDbType('postgres')
       setHost('localhost')
       setPort('5432')
       setUsername('postgres')
-      setPassword('Ayaz@123')
+      setPassword('')
       setDatabase('migration_target')
     }
   }

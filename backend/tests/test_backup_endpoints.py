@@ -5,6 +5,8 @@ from fastapi.testclient import TestClient
 
 from backend.main import app, init_db
 from backend.services.auth_service import create_access_token
+from backend.database.config import get_sqlite_connection
+from backend.services.auth_service import get_password_hash
 
 
 @pytest.fixture
@@ -14,8 +16,20 @@ def auth_client(tmp_path, monkeypatch):
     monkeypatch.setenv("BACKUP_DIR", str(tmp_path / "backups"))
     init_db()
 
+    org_id = "2517228a-aff0-4c0d-9a2c-8e326d00ca9c"
+    conn = get_sqlite_connection()
+    try:
+        conn.execute("INSERT INTO organizations (id, name) VALUES (?, ?)", (org_id, "Backup Test Org"))
+        conn.execute(
+            "INSERT INTO users (id, org_id, email, hashed_password, role) VALUES (?, ?, ?, ?, ?)",
+            ("default_admin", org_id, "backup-admin@test.invalid", get_password_hash("test-only-password"), "Admin"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
     token = create_access_token(
-        data={"sub": "default_admin", "id": "default_admin", "org_id": "2517228a-aff0-4c0d-9a2c-8e326d00ca9c", "role": "Admin"}
+        data={"sub": "default_admin", "id": "default_admin", "org_id": org_id, "role": "Admin"}
     )
     client = TestClient(app)
     client.headers = {"Authorization": f"Bearer {token}"}
