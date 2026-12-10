@@ -66,7 +66,6 @@ services:
   - type: web
     name: fluxline-app
     runtime: static
-    region: oregon
     rootDir: .
     buildCommand: cd frontend && npm ci && npm run build
     staticPublishPath: frontend/dist
